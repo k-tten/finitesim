@@ -1,0 +1,534 @@
+import { Automaton, EPSILON, getState, separate } from "./model";
+
+const R = 26;
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 3;
+const WORLD_LIMIT = 2500;
+
+interface Pt {
+    x: number;
+    y: number;
+}
+
+interface Edge {
+    from: string;
+    to: string;
+    label: string;
+    p0: Pt;
+    c: Pt;
+    p2: Pt;
+    labelPos: Pt;
+    loop: boolean;
+}
+
+export interface Caption {
+    chars: string[];
+    pos: number;
+    info: string;
+}
+
+export type Hit = { kind: "state"; id: string } | { kind: "edge"; from: string; to: string } | { kind: "none" };
+
+export interface CanvasHost {
+    onChange(): void;
+    onContext(clientX: number, clientY: number, hit: Hit, world: Pt): void;
+    onLinkTarget(id: string): void;
+}
+
+const norm = (dx: number, dy: number): Pt => {
+    const d = Math.hypot(dx, dy) || 1;
+    return { x: dx / d, y: dy / d };
+};
+
+function computeEdges(a: Automaton): Edge[] {
+    const groups = new Map<string, { from: string; to: string; symbols: string[] }>();
+    for (const t of a.transitions) {
+        const key = `${t.from}\u0000${t.to}`;
+        if (!groups.has(key)) groups.set(key, { from: t.from, to: t.to, symbols: [] });
+        groups.get(key)!.symbols.push(t.symbol === "" ? EPSILON : t.symbol);
+    }
+    const edges: Edge[] = [];
+    for (const g of groups.values()) {
+        const s = getState(a, g.from);
+        const d = getState(a, g.to);
+        if (!s || !d) continue;
+        const label = g.symbols.sort().join(",");
+        if (s === d) {
+            edges.push({
+                from: g.from,
+                to: g.to,
+                label,
+                loop: true,
+                p0: { x: s.x - R * 0.55, y: s.y - R * 0.83 },
+                c: { x: s.x, y: s.y - R * 3.2 },
+                p2: { x: s.x + R * 0.55, y: s.y - R * 0.83 },
+                labelPos: { x: s.x, y: s.y - R * 2.6 - 10 },
+            });
+            continue;
+        }
+        const dir = norm(d.x - s.x, d.y - s.y);
+        const perp = { x: -dir.y, y: dir.x };
+        const curved = groups.has(`${g.to}\u0000${g.from}`);
+        const off = curved ? 50 : 0;
+        const c = { x: (s.x + d.x) / 2 + perp.x * off, y: (s.y + d.y) / 2 + perp.y * off };
+        const u = norm(c.x - s.x, c.y - s.y);
+        const v = norm(c.x - d.x, c.y - d.y);
+        const p0 = { x: s.x + u.x * R, y: s.y + u.y * R };
+        const p2 = { x: d.x + v.x * R, y: d.y + v.y * R };
+        const mid = { x: 0.25 * p0.x + 0.5 * c.x + 0.25 * p2.x, y: 0.25 * p0.y + 0.5 * c.y + 0.25 * p2.y };
+        edges.push({
+            from: g.from,
+            to: g.to,
+            label,
+            loop: false,
+            p0,
+            c,
+            p2,
+            labelPos: { x: mid.x + perp.x * 12, y: mid.y + perp.y * 12 },
+        });
+    }
+    return edges;
+}
+
+/** One colour for all active states, or a colour per state id. */
+export type StateColor = string | ((id: string) => string);
+
+export class FsmCanvas {
+    #ctx: CanvasRenderingContext2D;
+    #a: Automaton | null = null;
+    #edges: Edge[] = [];
+    #drag: { kind: "state"; id: string; dx: number; dy: number } | { kind: "pan"; sx: number; sy: number } | null =
+        null;
+    #mouse: Pt = { x: 0, y: 0 };
+    #canvas: HTMLCanvasElement;
+    #host: CanvasHost;
+    active = new Set<string>();
+    activeColor: StateColor = "#3b82f6";
+    /** Edges (keyed "from\0to") currently being traversed, with progress t in 0..1. */
+    /** Edge progress t (head) and r (tail receding from the source), plus circles being drained (d) or filled (f), each 0..1. */
+    anim: { edges: Set<string>; t: number; r: number; drain: Set<string>; d: number; fill: Set<string>; f: number } | null = null;
+    linkFrom: string | null = null;
+
+    constructor(
+        canvas: HTMLCanvasElement,
+        host: CanvasHost,
+    ) {
+        this.#canvas = canvas;
+        this.#host = host;
+        this.#ctx = canvas.getContext("2d")!;
+        new ResizeObserver(() => this.render()).observe(canvas.parentElement!);
+        canvas.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            if (!this.#a) return;
+            const w = this.#toWorld(e);
+            this.#host.onContext(e.clientX, e.clientY, this.#hitTest(w), w);
+        });
+        canvas.addEventListener("pointerdown", (e) => this.#onDown(e));
+        canvas.addEventListener("pointermove", (e) => this.#onMove(e));
+        canvas.addEventListener("pointerup", (e) => this.#onUp(e));
+        canvas.addEventListener("wheel", (e) => this.#onWheel(e), { passive: false });
+    }
+
+    setAutomaton(a: Automaton | null): void {
+        this.#a = a;
+        this.#drag = null;
+        this.render();
+    }
+
+    #toWorld(e: { clientX: number; clientY: number }): Pt {
+        const r = this.#canvas.getBoundingClientRect();
+        const v = this.#a!.view;
+        return { x: (e.clientX - r.left - v.x) / v.zoom, y: (e.clientY - r.top - v.y) / v.zoom };
+    }
+
+    #hitTest(w: Pt): Hit {
+        if (!this.#a) return { kind: "none" };
+        for (let i = this.#a.states.length - 1; i >= 0; i--) {
+            const s = this.#a.states[i];
+            if (Math.hypot(s.x - w.x, s.y - w.y) <= R) return { kind: "state", id: s.id };
+        }
+        for (const e of this.#edges) {
+            if (Math.hypot(e.labelPos.x - w.x, e.labelPos.y - w.y) <= 14) return { kind: "edge", from: e.from, to: e.to };
+        }
+        return { kind: "none" };
+    }
+
+    #onDown(e: PointerEvent): void {
+        if (!this.#a || e.button !== 0) return;
+        const w = this.#toWorld(e);
+        const hit = this.#hitTest(w);
+        this.#canvas.setPointerCapture(e.pointerId);
+        if (hit.kind === "state") {
+            if (this.linkFrom !== null) {
+                this.#host.onLinkTarget(hit.id);
+                return;
+            }
+            const s = getState(this.#a, hit.id)!;
+            this.#drag = { kind: "state", id: hit.id, dx: s.x - w.x, dy: s.y - w.y };
+        } else {
+            this.#drag = { kind: "pan", sx: e.clientX - this.#a.view.x, sy: e.clientY - this.#a.view.y };
+        }
+    }
+
+    #onMove(e: PointerEvent): void {
+        if (!this.#a) return;
+        const w = this.#toWorld(e);
+        this.#mouse = w;
+        if (this.#drag?.kind === "state") {
+            const s = getState(this.#a, this.#drag.id)!;
+            s.x = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, w.x + this.#drag.dx));
+            s.y = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, w.y + this.#drag.dy));
+            separate(this.#a, s);
+        } else if (this.#drag?.kind === "pan") {
+            this.#a.view.x = e.clientX - this.#drag.sx;
+            this.#a.view.y = e.clientY - this.#drag.sy;
+            this.clampView();
+        } else {
+            const hit = this.#hitTest(w);
+            this.#canvas.style.cursor = hit.kind === "state" ? (this.linkFrom ? "crosshair" : "grab") : "default";
+        }
+        this.render();
+    }
+
+    #onUp(e: PointerEvent): void {
+        if (this.#drag) {
+            this.#drag = null;
+            this.#canvas.releasePointerCapture(e.pointerId);
+            this.#host.onChange();
+        }
+    }
+
+    #onWheel(e: WheelEvent): void {
+        e.preventDefault();
+        if (!this.#a) return;
+        const v = this.#a.view;
+        const r = this.#canvas.getBoundingClientRect();
+        const mx = e.clientX - r.left;
+        const my = e.clientY - r.top;
+        const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, v.zoom * Math.exp(-e.deltaY * 0.0015)));
+        v.x = mx - ((mx - v.x) / v.zoom) * zoom;
+        v.y = my - ((my - v.y) / v.zoom) * zoom;
+        v.zoom = zoom;
+        this.clampView();
+        this.#host.onChange();
+        this.render();
+    }
+
+    /** Keeps the world point at the screen centre within WORLD_LIMIT. */
+    clampView(): void {
+        if (!this.#a) return;
+        const v = this.#a.view;
+        const w = this.#canvas.clientWidth;
+        const h = this.#canvas.clientHeight;
+        const cx = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, (w / 2 - v.x) / v.zoom));
+        const cy = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, (h / 2 - v.y) / v.zoom));
+        v.x = w / 2 - cx * v.zoom;
+        v.y = h / 2 - cy * v.zoom;
+    }
+
+    fit(): void {
+        if (!this.#a) return;
+        const w = this.#canvas.clientWidth;
+        const h = this.#canvas.clientHeight;
+        if (this.#a.states.length === 0) {
+            this.#a.view = { x: w / 2, y: h / 2, zoom: 1 };
+        } else {
+            const xs = this.#a.states.map((s) => s.x);
+            const ys = this.#a.states.map((s) => s.y);
+            const pad = 90;
+            const minX = Math.min(...xs) - pad,
+                maxX = Math.max(...xs) + pad,
+                minY = Math.min(...ys) - pad,
+                maxY = Math.max(...ys) + pad;
+            const zoom = Math.max(MIN_ZOOM, Math.min(1.5, w / (maxX - minX), h / (maxY - minY)));
+            this.#a.view = {
+                zoom,
+                x: w / 2 - ((minX + maxX) / 2) * zoom,
+                y: h / 2 - ((minY + maxY) / 2) * zoom,
+            };
+        }
+        this.clampView();
+        this.#host.onChange();
+        this.render();
+    }
+
+    render(): void {
+        const c = this.#canvas;
+        const dpr = window.devicePixelRatio || 1;
+        const w = c.clientWidth;
+        const h = c.clientHeight;
+        if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+            c.width = Math.round(w * dpr);
+            c.height = Math.round(h * dpr);
+        }
+        const ctx = this.#ctx;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        const a = this.#a;
+        if (!a) return;
+        const v = a.view;
+        ctx.setTransform(dpr * v.zoom, 0, 0, dpr * v.zoom, dpr * v.x, dpr * v.y);
+        this.#paint(a, this.active, this.activeColor, true);
+    }
+
+    /** Draws a name like "s12" as s with a subscript 12, centred on (x, y). */
+    #drawName(name: string, x: number, y: number): void {
+        const ctx = this.#ctx;
+        const m = /^(\D*)(\d+)$/.exec(name);
+        if (!m) return void ctx.fillText(name, x, y);
+        const main = "16px system-ui, sans-serif";
+        const sub = "11px system-ui, sans-serif";
+        ctx.font = main;
+        const w1 = ctx.measureText(m[1]).width;
+        ctx.font = sub;
+        const w2 = ctx.measureText(m[2]).width;
+        const left = x - (w1 + w2) / 2;
+        ctx.textAlign = "left";
+        ctx.font = main;
+        ctx.fillText(m[1], left, y - 1);
+        ctx.font = sub;
+        ctx.fillText(m[2], left + w1, y + 5);
+        ctx.textAlign = "center";
+        ctx.font = main;
+    }
+
+    /** Draws the automaton at its current world coordinates using the context's current transform. */
+    #paint(a: Automaton, active: Set<string>, color: StateColor, withLink: boolean): void {
+        const ctx = this.#ctx;
+        this.#edges = computeEdges(a);
+        ctx.lineWidth = 2;
+        ctx.font = "16px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        for (const e of this.#edges) this.#drawEdge(e);
+
+        if (a.start) {
+            const s = getState(a, a.start);
+            if (s) {
+                ctx.strokeStyle = "#1f2937";
+                ctx.lineWidth = 2;
+                this.#arrow({ x: s.x - R - 36, y: s.y }, { x: s.x - R, y: s.y }, true);
+            }
+        }
+
+        for (const s of a.states) {
+            const on = active.has(s.id);
+            const fillColor = typeof color === "string" ? color : color(s.id);
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, R, 0, Math.PI * 2);
+            ctx.fillStyle = on ? fillColor : "#ffffff";
+            ctx.fill();
+            let level = on ? 1 : 0;
+            const an = this.anim;
+            if (an && (an.drain.has(s.id) || an.fill.has(s.id))) {
+                const draining = an.drain.has(s.id);
+                const e = this.#edges.find((x) => (draining ? x.from : x.to) === s.id && an.edges.has(`${x.from}\u0000${x.to}`));
+                const tip = e ? (draining ? e.p0 : e.p2) : { x: s.x, y: s.y + 1 };
+                const ang = Math.atan2(tip.y - s.y, tip.x - s.x);
+                const amount = draining ? an.d : an.f;
+                level = draining ? 1 - amount : amount;
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, R, 0, Math.PI * 2);
+                ctx.clip();
+                ctx.translate(s.x, s.y);
+                ctx.rotate(ang);
+                // The liquid level is a line perpendicular to the arrow; blue leaves/enters through the arrow side.
+                ctx.fillStyle = "#ffffff";
+                ctx.fillRect(-R, -R, 2 * R, 2 * R);
+                ctx.fillStyle = fillColor;
+                if (draining) ctx.fillRect(-R + 2 * R * amount, -R, 2 * R * (1 - amount), 2 * R);
+                else ctx.fillRect(R * (1 - 2 * amount), -R, R * 2 * amount, 2 * R);
+                ctx.restore();
+            }
+            ctx.strokeStyle = "#1f2937";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            if (s.accepting) {
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, R - 5, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            ctx.fillStyle = level > 0.5 ? "#ffffff" : "#111827";
+            this.#drawName(s.id, s.x, s.y);
+        }
+
+        if (withLink && this.linkFrom) {
+            const s = getState(a, this.linkFrom);
+            if (s) {
+                ctx.setLineDash([6, 5]);
+                ctx.strokeStyle = "#6b7280";
+                ctx.beginPath();
+                ctx.moveTo(s.x, s.y);
+                ctx.lineTo(this.#mouse.x, this.#mouse.y);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+        }
+    }
+
+    /** Renders the automaton (fitted to its bounds) into an offscreen canvas, optionally with a caption header. */
+    snapshot(active: Set<string>, color: StateColor, caption: Caption | null, size?: { w: number; h: number }): HTMLCanvasElement {
+        const a = this.#a!;
+        const scale = 2;
+        const pad = 40;
+        const xs = a.states.map((s) => s.x);
+        const ys = a.states.map((s) => s.y);
+        const minX = (xs.length ? Math.min(...xs) : 0) - R - pad - 40;
+        const maxX = (xs.length ? Math.max(...xs) : 0) + R + pad;
+        const minY = (ys.length ? Math.min(...ys) : 0) - R * 3.4 - pad;
+        const maxY = (ys.length ? Math.max(...ys) : 0) + R + pad + 40;
+        const header = caption ? 64 : 0;
+        const w = Math.max(size?.w ?? 0, Math.ceil(maxX - minX), 320);
+        const h = Math.max(size?.h ?? 0, Math.ceil(maxY - minY) + header);
+        const out = document.createElement("canvas");
+        out.width = w * scale;
+        out.height = h * scale;
+        const ctx = out.getContext("2d")!;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, out.width, out.height);
+
+        const prev = this.#ctx;
+        const prevEdges = this.#edges;
+        const prevAnim = this.anim;
+        this.anim = null;
+        this.#ctx = ctx;
+        try {
+            const ox = (w - (maxX - minX)) / 2 - minX;
+            const oy = header + (h - header - (maxY - minY)) / 2 - minY;
+            ctx.setTransform(scale, 0, 0, scale, ox * scale, oy * scale);
+            this.#paint(a, active, color, false);
+            ctx.setTransform(scale, 0, 0, scale, 0, 0);
+            if (caption) this.#drawCaption(ctx, caption);
+        } finally {
+            this.#ctx = prev;
+            this.#edges = prevEdges;
+            this.anim = prevAnim;
+        }
+        return out;
+    }
+
+    #drawCaption(ctx: CanvasRenderingContext2D, c: Caption): void {
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.font = "16px ui-monospace, monospace";
+        ctx.fillStyle = "#4b5563";
+        ctx.fillText("Input:", 14, 22);
+        let x = 14 + ctx.measureText("Input: ").width;
+        if (c.chars.length === 0) {
+            ctx.fillText("(empty string)", x, 22);
+        }
+        c.chars.forEach((ch, i) => {
+            const cw = ctx.measureText(ch).width;
+            if (i === c.pos) {
+                ctx.fillStyle = "#fde68a";
+                ctx.fillRect(x - 2, 11, cw + 4, 22);
+            }
+            ctx.fillStyle = i < c.pos ? "#9ca3af" : "#111827";
+            ctx.fillText(ch, x, 22);
+            x += cw + 4;
+        });
+        ctx.font = "14px system-ui, sans-serif";
+        ctx.fillStyle = "#4b5563";
+        ctx.fillText(c.info, 14, 48);
+    }
+
+    #drawEdge(e: Edge): void {
+        const ctx = this.#ctx;
+        const an = this.anim && this.anim.edges.has(`${e.from}\u0000${e.to}`) ? this.anim : null;
+        const range: [number, number] | undefined = an
+            ? [clamp01((an.r - 0.9) / 0.1), clamp01((an.t - 0.9) / 0.1)]
+            : undefined;
+        ctx.strokeStyle = "#1f2937";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(e.p0.x, e.p0.y);
+        if (e.loop) {
+            const s = getState(this.#a!, e.from)!;
+            ctx.bezierCurveTo(s.x - R * 1.6, s.y - R * 3.2, s.x + R * 1.6, s.y - R * 3.2, e.p2.x, e.p2.y);
+            ctx.stroke();
+            this.#arrow({ x: s.x + R * 1.6, y: s.y - R * 3.2 }, e.p2, false, range);
+        } else {
+            ctx.quadraticCurveTo(e.c.x, e.c.y, e.p2.x, e.p2.y);
+            ctx.stroke();
+            this.#arrow(e.c, e.p2, false, range);
+        }
+        if (this.anim && this.anim.t > 0 && this.anim.edges.has(`${e.from}\u0000${e.to}`)) this.#drawProgress(e, this.anim.r, this.anim.t);
+        ctx.fillStyle = "#b91c1c";
+        ctx.fillText(e.label, e.labelPos.x, e.labelPos.y);
+    }
+
+    #pointAt(e: Edge, t: number): Pt {
+        const u = 1 - t;
+        if (e.loop) {
+            const s = getState(this.#a!, e.from)!;
+            const p1 = { x: s.x - R * 1.6, y: s.y - R * 3.2 };
+            const p2 = { x: s.x + R * 1.6, y: s.y - R * 3.2 };
+            const [a, b, c, d] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+            return {
+                x: a * e.p0.x + b * p1.x + c * p2.x + d * e.p2.x,
+                y: a * e.p0.y + b * p1.y + c * p2.y + d * e.p2.y,
+            };
+        }
+        return {
+            x: u * u * e.p0.x + 2 * u * t * e.c.x + t * t * e.p2.x,
+            y: u * u * e.p0.y + 2 * u * t * e.c.y + t * t * e.p2.y,
+        };
+    }
+
+    /** Overlays the part of the edge between parameters r and t in the highlight colour. */
+    #drawProgress(e: Edge, r: number, t: number): void {
+        const ctx = this.#ctx;
+        if (r >= t) return;
+        const n = Math.max(2, Math.ceil(40 * (t - r)));
+        const p0 = this.#pointAt(e, r);
+        ctx.strokeStyle = "#3b82f6";
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        for (let i = 1; i <= n; i++) {
+            const p = this.#pointAt(e, r + ((t - r) * i) / n);
+            ctx.lineTo(p.x, p.y);
+        }
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#1f2937";
+    }
+
+    /** Draws an arrowhead; `blue` = [from, to] fractions (base to tip) of the head shown in the highlight colour. */
+    #arrow(from: Pt, to: Pt, shaft: boolean, blue?: [number, number]): void {
+        const ctx = this.#ctx;
+        const ang = Math.atan2(to.y - from.y, to.x - from.x);
+        if (shaft) {
+            ctx.beginPath();
+            ctx.moveTo(from.x, from.y);
+            ctx.lineTo(to.x, to.y);
+            ctx.stroke();
+        }
+        const len = 10 * Math.cos(0.4);
+        const fill = (color: string, lo: number, hi: number) => {
+            if (hi <= lo) return;
+            ctx.save();
+            ctx.translate(to.x, to.y);
+            ctx.rotate(ang);
+            ctx.beginPath();
+            ctx.rect(-len + lo * len - 0.3, -12, (hi - lo) * len + 0.6, 24);
+            ctx.clip();
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(-10 * Math.cos(0.4), -10 * Math.sin(0.4));
+            ctx.lineTo(-10 * Math.cos(0.4), 10 * Math.sin(0.4));
+            ctx.closePath();
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.restore();
+        };
+        const [lo, hi] = blue && blue[1] > blue[0] ? blue : [0, 0];
+        fill("#1f2937", 0, lo);
+        fill("#3b82f6", lo, hi);
+        fill("#1f2937", hi, 1);
+    }
+}
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));

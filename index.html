@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="description" content="build and simulate finite automata" />
+        <meta name="theme-color" content="#2563eb" />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content="finitesim" />
+        <meta property="og:description" content="build and simulate finite automata" />
+        <meta property="og:url" content="https://finitesim.k-tten.com/" />
+        <meta property="og:image" content="https://finitesim.k-tten.com/banner.png" />
+        <meta property="og:image:width" content="3240" />
+        <meta property="og:image:height" content="1080" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:image" content="https://finitesim.k-tten.com/banner.png" />
+        <meta name="twitter:title" content="finitesim" />
+        <meta name="twitter:description" content="build and simulate finite automata" />
+        <title>finitesim</title>
+        <link rel="icon" type="image/png" href="icon.png" />
+        <link rel="stylesheet" href="./style.css" />
+        <script src="./dist/index.js" type="module"></script>
+    </head>
+
+    <body>
+        <header id="tabs"></header>
+        <div id="toolbar">
+            <label>Alphabet <input id="alphabet" size="12" spellcheck="false" /></label>
+            <span id="badge"></span>
+            <span id="badge2" hidden></span>
+            <span class="spacer"></span>
+            <details id="iomenu">
+                <summary>Import/Export ▾</summary>
+                <div class="dropdown">
+                    <button id="saveimg">Save image</button>
+                    <button id="export">Export JSON</button>
+                    <button id="copyjson">Copy JSON</button>
+                    <hr />
+                    <button id="import">Import JSON</button>
+                    <button id="pastejson">Paste JSON</button>
+                    <button id="fromregex">From regex…</button>
+                    <button id="fromgrammar">From grammar…</button>
+                </div>
+            </details>
+            <input type="file" id="importfile" accept="application/json,.json" hidden />
+            <button id="todfa" hidden>Convert to DFA</button>
+            <button id="complete" hidden>Make complete</button>
+            <button id="minimize" hidden>Minimize DFA</button>
+            <button id="organize">Organize</button>
+            <button id="fit">Fit view</button>
+        </div>
+        <main>
+            <section id="stage">
+                <canvas id="canvas"></canvas>
+                <div id="hint">Right-click for options. Drag to pan, scroll to zoom.</div>
+            </section>
+            <aside id="side">
+                <h2>Test</h2>
+                <input id="input" placeholder="input string" spellcheck="false" />
+                <label class="check"><input type="checkbox" id="stepmode" checked /> Step by step</label>
+                <div class="row">
+                    <button id="run">Run</button>
+                    <button id="step">Step</button>
+                    <button id="reset">Reset</button>
+                </div>
+                <div class="row">
+                    <button id="savestep">Save step image</button>
+                    <button id="saveall">Save all steps</button>
+                </div>
+                <div id="tape"></div>
+                <div id="result"></div>
+
+                <h2>Accepted strings</h2>
+                <div class="row">
+                    <input type="number" id="gencount" value="10" min="1" max="50" />
+                    <button id="gen">Generate</button>
+                </div>
+                <ul id="genlist"></ul>
+
+                <h2>Language</h2>
+                <button id="lang">Grammar &amp; regex</button>
+                <h3>Regular grammar</h3>
+                <pre id="grammar"></pre>
+                <h3>Regex</h3>
+                <pre id="regex"></pre>
+            </aside>
+        </main>
+
+        <div id="ctx" hidden></div>
+        <dialog id="dlg">
+            <form method="dialog">
+                <p id="dlg-msg"></p>
+                <input id="dlg-input" spellcheck="false" />
+                <textarea id="dlg-area" rows="9" spellcheck="false" hidden></textarea>
+                <p id="dlg-err"></p>
+                <menu>
+                    <button type="submit">OK</button>
+                    <button type="button" onclick="this.closest('dialog').close('')">Cancel</button>
+                </menu>
+            </form>
+        </dialog>
+    </body>
+</html>

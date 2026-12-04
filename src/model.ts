@@ -1,0 +1,345 @@
+export interface State {
+    id: string;
+    x: number;
+    y: number;
+    accepting: boolean;
+}
+
+/** An empty symbol denotes an epsilon transition. */
+export interface Transition {
+    from: string;
+    to: string;
+    symbol: string;
+}
+
+export interface View {
+    x: number;
+    y: number;
+    zoom: number;
+}
+
+export interface Automaton {
+    id: string;
+    name: string;
+    alphabet: string[];
+    states: State[];
+    transitions: Transition[];
+    start: string | null;
+    view: View;
+}
+
+export const EPSILON = "ε";
+
+export function createAutomaton(name: string): Automaton {
+    return {
+        id: Math.random().toString(36).slice(2, 10),
+        name,
+        alphabet: ["0", "1"],
+        states: [],
+        transitions: [],
+        start: null,
+        view: { x: 0, y: 0, zoom: 1 },
+    };
+}
+
+export function parseAlphabet(text: string): string[] {
+    const out: string[] = [];
+    for (const ch of Array.from(text)) {
+        if (/[\s,]/.test(ch) || ch === EPSILON) continue;
+        if (!out.includes(ch)) out.push(ch);
+    }
+    return out;
+}
+
+export function getState(a: Automaton, id: string): State | undefined {
+    return a.states.find((s) => s.id === id);
+}
+
+export const MIN_STATE_DISTANCE = 70;
+
+/** Pushes a state out of any state it overlaps. */
+export function separate(a: Automaton, s: State): void {
+    for (let pass = 0; pass < 4; pass++) {
+        let moved = false;
+        for (const o of a.states) {
+            if (o === s) continue;
+            let dx = s.x - o.x;
+            let dy = s.y - o.y;
+            let d = Math.hypot(dx, dy);
+            if (d >= MIN_STATE_DISTANCE) continue;
+            if (d < 0.01) {
+                dx = 1;
+                dy = 0;
+                d = 1;
+            }
+            s.x = o.x + (dx / d) * MIN_STATE_DISTANCE;
+            s.y = o.y + (dy / d) * MIN_STATE_DISTANCE;
+            moved = true;
+        }
+        if (!moved) break;
+    }
+}
+
+export function addState(a: Automaton, x: number, y: number): State {
+    const next = a.states.reduce((m, s) => Math.max(m, Number(s.id.slice(1)) + 1), 0);
+    const state: State = { id: `s${next}`, x, y, accepting: false };
+    separate(a, state);
+    a.states.push(state);
+    if (a.start === null) a.start = state.id;
+    return state;
+}
+
+export function removeState(a: Automaton, id: string): void {
+    a.states = a.states.filter((s) => s.id !== id);
+    a.transitions = a.transitions.filter((t) => t.from !== id && t.to !== id);
+    if (a.start === id) a.start = a.states[0]?.id ?? null;
+    // States are kept in creation order, so renumber them to s0..s(n-1).
+    const rename = new Map(a.states.map((s, i) => [s.id, `s${i}`]));
+    for (const t of a.transitions) {
+        t.from = rename.get(t.from)!;
+        t.to = rename.get(t.to)!;
+    }
+    if (a.start) a.start = rename.get(a.start)!;
+    for (const s of a.states) s.id = rename.get(s.id)!;
+}
+
+export function addTransition(a: Automaton, from: string, to: string, symbol: string): boolean {
+    if (a.transitions.some((t) => t.from === from && t.to === to && t.symbol === symbol)) return false;
+    a.transitions.push({ from, to, symbol });
+    return true;
+}
+
+export interface Classification {
+    deterministic: boolean;
+    reasons: string[];
+}
+
+/** Nondeterministic iff there is an epsilon transition or a (state, symbol) pair with several targets. */
+export function classify(a: Automaton): Classification {
+    const reasons: string[] = [];
+    const targets = new Map<string, Set<string>>();
+    for (const t of a.transitions) {
+        if (t.symbol === "") {
+            reasons.push(`ε-transition ${t.from} → ${t.to}`);
+            continue;
+        }
+        const key = `${t.from}\u0000${t.symbol}`;
+        if (!targets.has(key)) targets.set(key, new Set());
+        targets.get(key)!.add(t.to);
+    }
+    for (const [key, set] of targets) {
+        if (set.size > 1) {
+            const [from, symbol] = key.split("\u0000");
+            reasons.push(`${from} on '${symbol}' branches to ${[...set].join(", ")}`);
+        }
+    }
+    return { deterministic: reasons.length === 0, reasons };
+}
+
+/** Complete iff every state has at least one transition on every alphabet symbol. */
+export function completeness(a: Automaton): { complete: boolean; missing: string[] } {
+    const have = new Set(a.transitions.map((t) => `${t.from}\u0000${t.symbol}`));
+    const missing: string[] = [];
+    for (const s of a.states)
+        for (const sym of a.alphabet) if (!have.has(`${s.id}\u0000${sym}`)) missing.push(`${s.id} on '${sym}'`);
+    return { complete: missing.length === 0, missing };
+}
+
+const clone = (a: Automaton, name: string): Automaton => ({
+    ...JSON.parse(JSON.stringify(a)),
+    id: Math.random().toString(36).slice(2, 10),
+    name,
+});
+
+/** Copy with a non-accepting trap state that receives every missing transition. Null if already complete. */
+export function makeComplete(a: Automaton): Automaton | null {
+    const { complete } = completeness(a);
+    if (complete) return null;
+    const out = clone(a, `${a.name} (complete)`);
+    const dead = `s${out.states.length}`;
+    const maxX = Math.max(...out.states.map((s) => s.x));
+    const minY = Math.min(...out.states.map((s) => s.y));
+    out.states.push({ id: dead, x: maxX + 120, y: minY - 120, accepting: false });
+    const have = new Set(out.transitions.map((t) => `${t.from}\u0000${t.symbol}`));
+    for (const s of out.states)
+        for (const sym of out.alphabet)
+            if (!have.has(`${s.id}\u0000${sym}`)) out.transitions.push({ from: s.id, to: dead, symbol: sym });
+    return out;
+}
+
+/**
+ * Moore partition refinement on the reachable part of a DFA. The trap class is dropped again when the input had
+ * no explicit trap handling (i.e. was incomplete), so the result is complete exactly when the input was.
+ */
+export function minimizeDfa(a: Automaton): Automaton {
+    const out = clone(a, `${a.name} (min)`);
+    out.states = [];
+    out.transitions = [];
+    if (!a.start) return out;
+
+    const next = new Map<string, string>();
+    for (const t of a.transitions) next.set(`${t.from}\u0000${t.symbol}`, t.to);
+    const DEAD = "\u0000dead";
+    const step = (q: string, c: string) => (q === DEAD ? DEAD : (next.get(`${q}\u0000${c}`) ?? DEAD));
+
+    const reach = [a.start];
+    for (let i = 0; i < reach.length; i++)
+        for (const c of a.alphabet) {
+            const to = step(reach[i], c);
+            if (to !== DEAD && !reach.includes(to)) reach.push(to);
+        }
+    const incomplete = reach.some((q) => a.alphabet.some((c) => step(q, c) === DEAD));
+
+    const acc = new Set(a.states.filter((s) => s.accepting).map((s) => s.id));
+    const all = incomplete ? [...reach, DEAD] : reach;
+    let group = new Map(all.map((q) => [q, acc.has(q) ? 1 : 0]));
+    let count = new Set(group.values()).size;
+    for (;;) {
+        const sigs = new Map<string, number>();
+        const nextGroup = new Map<string, number>();
+        for (const q of all) {
+            const sig = [group.get(q), ...a.alphabet.map((c) => group.get(step(q, c)))].join(",");
+            if (!sigs.has(sig)) sigs.set(sig, sigs.size);
+            nextGroup.set(q, sigs.get(sig)!);
+        }
+        group = nextGroup;
+        if (sigs.size === count) break;
+        count = sigs.size;
+    }
+
+    const deadGroup = incomplete ? group.get(DEAD)! : -1;
+    const startGroup = group.get(a.start)!;
+    const dropped = (g: number) => g === deadGroup && g !== startGroup;
+    const rep = new Map<number, string>();
+    for (const q of reach) if (!rep.has(group.get(q)!)) rep.set(group.get(q)!, q);
+
+    const order = [startGroup];
+    for (let i = 0; i < order.length; i++)
+        for (const c of a.alphabet) {
+            const g = group.get(step(rep.get(order[i])!, c))!;
+            if (!dropped(g) && !order.includes(g)) order.push(g);
+        }
+    const id = (g: number) => `s${order.indexOf(g)}`;
+    for (const g of order) {
+        const members = reach.filter((q) => group.get(q) === g).map((q) => a.states.find((s) => s.id === q)!);
+        out.states.push({
+            id: id(g),
+            accepting: acc.has(rep.get(g)!),
+            x: members.reduce((n, m) => n + m.x, 0) / members.length,
+            y: members.reduce((n, m) => n + m.y, 0) / members.length,
+        });
+        for (const c of a.alphabet) {
+            const to = group.get(step(rep.get(g)!, c))!;
+            if (!dropped(to)) out.transitions.push({ from: id(g), to: id(to), symbol: c });
+        }
+    }
+    out.start = "s0";
+    return out;
+}
+
+/** Transition keys ("from\0to") traversed when reading `symbol` from `prev`, and the ε-edges used afterwards. */
+export function stepEdges(a: Automaton, prev: Set<string>, symbol: string, next: Set<string>) {
+    const symbolEdges = new Set<string>();
+    const epsEdges = new Set<string>();
+    for (const t of a.transitions) {
+        if (t.symbol === symbol && prev.has(t.from)) symbolEdges.add(`${t.from}\u0000${t.to}`);
+        else if (t.symbol === "" && next.has(t.from)) epsEdges.add(`${t.from}\u0000${t.to}`);
+    }
+    return { symbolEdges, epsEdges };
+}
+
+export function epsilonClosure(a: Automaton, set: Iterable<string>): Set<string> {
+    const out = new Set(set);
+    const stack = [...out];
+    while (stack.length) {
+        const cur = stack.pop()!;
+        for (const t of a.transitions) {
+            if (t.from === cur && t.symbol === "" && !out.has(t.to)) {
+                out.add(t.to);
+                stack.push(t.to);
+            }
+        }
+    }
+    return out;
+}
+
+export function move(a: Automaton, set: Set<string>, symbol: string): Set<string> {
+    const next = new Set<string>();
+    for (const t of a.transitions) if (set.has(t.from) && t.symbol === symbol) next.add(t.to);
+    return epsilonClosure(a, next);
+}
+
+/** Subset construction. Unreachable and dead (empty) subsets are omitted, so the DFA may be partial. */
+export function toDfa(a: Automaton): Automaton {
+    const dfa = createAutomaton(`${a.name} (DFA)`);
+    dfa.alphabet = [...a.alphabet];
+    if (!a.start) return dfa;
+    const key = (set: Set<string>) => [...set].sort().join(",");
+    const ids = new Map<string, string>();
+    const sets: Set<string>[] = [];
+    const intern = (set: Set<string>): string => {
+        const k = key(set);
+        if (!ids.has(k)) {
+            const st = addState(dfa, 0, 0);
+            st.accepting = [...set].some((id) => isAccepting(a, id));
+            ids.set(k, st.id);
+            sets.push(set);
+        }
+        return ids.get(k)!;
+    };
+    intern(epsilonClosure(a, [a.start]));
+    for (let i = 0; i < sets.length; i++) {
+        const from = ids.get(key(sets[i]))!;
+        for (const sym of a.alphabet) {
+            const next = move(a, sets[i], sym);
+            if (next.size) addTransition(dfa, from, intern(next), sym);
+        }
+    }
+    const n = dfa.states.length;
+    dfa.states.forEach((s, i) => {
+        const ang = (i / n) * Math.PI * 2;
+        s.x = Math.cos(ang) * 40 * n;
+        s.y = Math.sin(ang) * 40 * n;
+    });
+    return dfa;
+}
+
+export function isAccepting(a: Automaton, id: string): boolean {
+    return getState(a, id)?.accepting ?? false;
+}
+
+export interface Sim {
+    input: string[];
+    pos: number;
+    history: Set<string>[];
+}
+
+export type SimStatus = "running" | "accepted" | "rejected";
+
+export function startSim(a: Automaton, input: string): Sim {
+    const first = a.start ? epsilonClosure(a, [a.start]) : new Set<string>();
+    return { input: Array.from(input), pos: 0, history: [first] };
+}
+
+export function simStatus(a: Automaton, sim: Sim): SimStatus {
+    const cur = sim.history[sim.pos];
+    if (sim.pos >= sim.input.length) {
+        return [...cur].some((id) => isAccepting(a, id)) ? "accepted" : "rejected";
+    }
+    return cur.size === 0 ? "rejected" : "running";
+}
+
+export function stepSim(a: Automaton, sim: Sim): boolean {
+    if (simStatus(a, sim) !== "running") return false;
+    sim.history.push(move(a, sim.history[sim.pos], sim.input[sim.pos]));
+    sim.pos++;
+    return true;
+}
+
+export function runInstant(a: Automaton, input: string): { sim: Sim; status: SimStatus } {
+    const sim = startSim(a, input);
+    while (stepSim(a, sim)) {
+        /* advance */
+    }
+    return { sim, status: simStatus(a, sim) };
+}
