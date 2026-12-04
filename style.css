@@ -274,8 +274,17 @@ dialog textarea {
     font-family: ui-monospace, Consolas, monospace;
     resize: vertical;
 }
-#dlg-msg {
+#dlg-msg,
+#confirm-msg {
     white-space: pre-line;
+}
+button.danger {
+    border-color: #dc2626;
+    background: #dc2626;
+    color: #fff;
+}
+button.danger:hover {
+    background: #b91c1c;
 }
 dialog menu {
     display: flex;

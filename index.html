@@ -35,6 +35,7 @@
                     <button id="saveimg">Save image</button>
                     <button id="export">Export JSON</button>
                     <button id="copyjson">Copy JSON</button>
+                    <button id="copylink">Copy link</button>
                     <hr />
                     <button id="import">Import JSON</button>
                     <button id="pastejson">Paste JSON</button>
@@ -96,6 +97,15 @@
                 <menu>
                     <button type="submit">OK</button>
                     <button type="button" onclick="this.closest('dialog').close('')">Cancel</button>
+                </menu>
+            </form>
+        </dialog>
+        <dialog id="confirm-dlg">
+            <form method="dialog">
+                <p id="confirm-msg"></p>
+                <menu>
+                    <button type="button" onclick="this.closest('dialog').close('')">Cancel</button>
+                    <button type="submit" id="confirm-ok" class="danger" value="ok">Delete</button>
                 </menu>
             </form>
         </dialog>

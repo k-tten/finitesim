@@ -40,6 +40,20 @@ export function askText(
     });
 }
 
+/** Modal yes/no confirmation. Resolves to true only when the confirm button is pressed. */
+export function confirmDialog(message: string, okLabel = "Delete"): Promise<boolean> {
+    return new Promise((resolve) => {
+        const d = document.getElementById("confirm-dlg") as HTMLDialogElement;
+        (document.getElementById("confirm-msg") as HTMLElement).textContent = message;
+        const ok = document.getElementById("confirm-ok") as HTMLButtonElement;
+        ok.textContent = okLabel;
+        d.returnValue = "";
+        d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true });
+        d.showModal();
+        ok.focus();
+    });
+}
+
 export interface MenuItem {
     label: string;
     action: () => void;

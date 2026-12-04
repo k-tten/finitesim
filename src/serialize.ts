@@ -7,7 +7,7 @@ import { Automaton, EPSILON, createAutomaton } from "./model";
  *   "transitions": [{ "from": "s0", "to": "s1", "symbol": "0" }] }
  * An empty symbol (or "ε") is an epsilon transition.
  */
-export function exportJson(a: Automaton): string {
+export function exportJson(a: Automaton, indent: number | null = 2): string {
     return JSON.stringify(
         {
             name: a.name,
@@ -22,10 +22,79 @@ export function exportJson(a: Automaton): string {
             transitions: a.transitions.map((t) => ({ from: t.from, to: t.to, symbol: t.symbol })),
         },
         null,
-        2,
+        indent ?? undefined,
     );
 }
 
+const SHARE_PARAM = "automaton";
+const COMPACT_PREFIX = "~";
+
+async function pipe(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
+    const out = new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(stream));
+    return new Uint8Array(await out.arrayBuffer());
+}
+
+const toBase64Url = (bytes: Uint8Array) => {
+    let bin = "";
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+const fromBase64Url = (text: string) =>
+    Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
+/**
+ * Compact payload: [alphabet, startIndex, stateCount, acceptingIndexes, [from, to, symbolIndex, ...]]
+ * (symbolIndex -1 is ε; positions are omitted and recomputed by Organize on load), serialized as JSON, deflated and base64url-encoded.
+ */
+function compactPayload(a: Automaton): string {
+    const idx = new Map(a.states.map((s, i) => [s.id, i]));
+    return JSON.stringify([
+        a.alphabet,
+        a.start ? idx.get(a.start) : -1,
+        a.states.length,
+        a.states.flatMap((s, i) => (s.accepting ? [i] : [])),
+        a.transitions.flatMap((t) => [idx.get(t.from)!, idx.get(t.to)!, a.alphabet.indexOf(t.symbol)]),
+    ]);
+}
+
+function expandCompact(text: string): string {
+    const [alphabet, start, n, accepting, trans] = JSON.parse(text) as [string[], number, number, number[], number[]];
+    return JSON.stringify({
+        alphabet,
+        start: start >= 0 ? `s${start}` : undefined,
+        states: Array.from({ length: n }, (_, i) => ({
+            id: `s${i}`,
+            accepting: accepting.includes(i),
+        })),
+        transitions: Array.from({ length: trans.length / 3 }, (_, i) => ({
+            from: `s${trans[3 * i]}`,
+            to: `s${trans[3 * i + 1]}`,
+            symbol: trans[3 * i + 2] < 0 ? "" : alphabet[trans[3 * i + 2]],
+        })),
+    });
+}
+
+/** Builds a link to `base` carrying the automaton (compressed) and its name in query parameters. */
+export async function shareUrl(a: Automaton, base: string): Promise<string> {
+    const packed = await pipe(new TextEncoder().encode(compactPayload(a)), new CompressionStream("deflate-raw"));
+    const url = new URL(base);
+    url.hash = "";
+    url.search = "";
+    url.searchParams.set(SHARE_PARAM, COMPACT_PREFIX + toBase64Url(packed));
+    url.searchParams.set("name", a.name);
+    return url.toString();
+}
+
+/** Returns importable JSON text carried by the link's query parameter (compact or legacy), or null if absent. */
+export async function sharedJson(search: string): Promise<string | null> {
+    const raw = new URLSearchParams(search).get(SHARE_PARAM);
+    if (!raw) return null;
+    if (raw.startsWith(COMPACT_PREFIX)) {
+        const bytes = await pipe(fromBase64Url(raw.slice(1)), new DecompressionStream("deflate-raw"));
+        return expandCompact(new TextDecoder().decode(bytes));
+    }
+    return new TextDecoder().decode(fromBase64Url(raw));
+}
 export interface Imported {
     automaton: Automaton;
     needsLayout: boolean;

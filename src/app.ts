@@ -24,9 +24,9 @@ import {
     stepSim,
     toDfa,
 } from "./model";
-import { importJson, exportJson } from "./serialize";
+import { importJson, exportJson, shareUrl, sharedJson } from "./serialize";
 import { loadSaved, save } from "./storage";
-import { askText, showMenu } from "./ui";
+import { askText, confirmDialog, showMenu } from "./ui";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -128,9 +128,9 @@ function renderTabs(): void {
             x.className = "x";
             x.textContent = "×";
             x.title = "Close tab";
-            x.addEventListener("click", (e) => {
+            x.addEventListener("click", async (e) => {
                 e.stopPropagation();
-                if (confirm(`Delete "${t.name}"?`)) closeTab(t.id);
+                if (await confirmDialog(`Delete "${t.name}"? This cannot be undone.`)) closeTab(t.id);
             });
             el.appendChild(x);
         }
@@ -399,6 +399,15 @@ $("copyjson").addEventListener("click", async () => {
     try {
         await navigator.clipboard.writeText(exportJson(current()));
         setHint("Copied JSON to clipboard.");
+    } catch {
+        alert("Could not access the clipboard.");
+    }
+});
+
+$("copylink").addEventListener("click", async () => {
+    try {
+        await navigator.clipboard.writeText(await shareUrl(current(), location.href));
+        setHint("Copied link to clipboard.");
     } catch {
         alert("Could not access the clipboard.");
     }
@@ -719,3 +728,27 @@ renderTabs();
 canvas.setAutomaton(current());
 if (!saved) canvas.fit();
 refreshToolbar();
+
+// Open an automaton carried by the link, then strip the parameters so a refresh doesn't re-import it.
+const linkParams = new URLSearchParams(location.search);
+if (linkParams.has("automaton")) {
+    const url = new URL(location.href);
+    url.searchParams.delete("automaton");
+    url.searchParams.delete("name");
+    history.replaceState(null, "", url);
+    void (async () => {
+        try {
+            const shared = await sharedJson(`?${linkParams}`);
+            if (shared === null) return;
+            openImported(shared);
+            const name = linkParams.get("name")?.trim();
+            if (name) {
+                current().name = name.slice(0, 60);
+                renderTabs();
+                persist();
+            }
+        } catch (err) {
+            setHint(`Could not open the shared automaton: ${(err as Error).message}`);
+        }
+    })();
+}
