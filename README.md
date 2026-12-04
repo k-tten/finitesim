@@ -22,15 +22,16 @@ A browser app for building and simulating finite automata (DFAs and NFAs). Writt
 
 ```
 index.html, style.css   page and styles
-src/app.ts              UI wiring (tabs, menus, simulation, import/export)
-src/canvas.ts           canvas rendering and pointer handling
-src/model.ts            automaton model, classification, simulation, complete/minimize
-src/convert.ts          regex and grammar to automaton
-src/analysis.ts         automaton to regex/grammar, random accepted strings
-src/layout.ts           force-directed layout
-src/serialize.ts        JSON schema and import
-src/storage.ts          localStorage persistence
-src/ui.ts               menu and dialog helpers
+src/index.ts, app.ts    entry point and manager setup
+src/constants.ts        shared constants
+src/dom.ts              DOM helpers
+src/automaton/          model (classification, simulation, complete/minimize), convert (regex/grammar to
+                        automaton), analysis (regex/grammar out, random strings), layout, serialize (JSON)
+src/canvas/             canvas rendering and pointer handling
+src/contextmenu/        right-click menu contents
+src/keybinds/           keyboard shortcuts (history, view)
+src/managers/           Sandbox (state, tabs, transformations), History (undo/redo), Testing (simulation),
+                        IO (import/export/images), Storage, Modal, Menu, Keybinds, Tabs
 ```
 
 ## Syntax

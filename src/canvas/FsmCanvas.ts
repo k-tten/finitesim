@@ -1,4 +1,4 @@
-import { Automaton, EPSILON, getState, separate } from "./model";
+import { Automaton, EPSILON, getState, separate } from "../automaton/model";
 
 const R = 26;
 const MIN_ZOOM = 0.2;
