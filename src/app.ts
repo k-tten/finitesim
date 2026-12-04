@@ -1,4 +1,4 @@
-import { generateAccepted, toGrammar, toRegex } from "./analysis";
+﻿import { generateAccepted, toGrammar, toRegex } from "./analysis";
 import { FsmCanvas, Hit, StateColor } from "./canvas";
 import { fromGrammar, fromRegex } from "./convert";
 import { layoutStep, levelLayout } from "./layout";
@@ -6,7 +6,8 @@ import {
     Automaton,
     EPSILON,
     Sim,
-    SimStatus,    addState,
+    SimStatus,
+    addState,
     addTransition,
     classify,
     completeness,
@@ -47,7 +48,10 @@ let layoutToken = 0;
 const current = () => tabs.find((t) => t.id === activeId)!;
 
 const canvas = new FsmCanvas($("canvas") as HTMLCanvasElement, {
-    onChange: persist,
+    onChange: () => {
+        record();
+        persist();
+    },
     onContext: (x, y, hit, world) => openMenu(x, y, hit, world),
     onLinkTarget: (id) => void finishLink(id),
 });
@@ -56,8 +60,65 @@ function persist(): void {
     save({ tabs, active: activeId });
 }
 
+// ---------- undo / redo ----------
+
+const HISTORY_LIMIT = 100;
+interface History {
+    stack: string[];
+    index: number;
+}
+const histories = new Map<string, History>();
+
+/** Snapshot of the editable content (view pan/zoom is intentionally excluded). */
+function snapshot(a: Automaton): string {
+    return JSON.stringify({ alphabet: a.alphabet, states: a.states, transitions: a.transitions, start: a.start });
+}
+
+function getHistory(): History {
+    const a = current();
+    let h = histories.get(a.id);
+    if (!h) {
+        h = { stack: [snapshot(a)], index: 0 };
+        histories.set(a.id, h);
+    }
+    return h;
+}
+
+/** Pushes the current content as a new history entry if it differs from the latest one. */
+function record(): void {
+    const h = getHistory();
+    const snap = snapshot(current());
+    if (snap === h.stack[h.index]) return;
+    h.stack.length = h.index + 1;
+    h.stack.push(snap);
+    if (h.stack.length > HISTORY_LIMIT) h.stack.shift();
+    h.index = h.stack.length - 1;
+    refreshUndoButtons();
+}
+
+function refreshUndoButtons(): void {
+    const h = getHistory();
+    ($("undo") as HTMLButtonElement).disabled = h.index === 0;
+    ($("redo") as HTMLButtonElement).disabled = h.index >= h.stack.length - 1;
+}
+
+function stepHistory(delta: number): void {
+    const h = getHistory();
+    const next = h.index + delta;
+    if (next < 0 || next >= h.stack.length) return;
+    layoutToken++;
+    cancelLink();
+    h.index = next;
+    Object.assign(current(), JSON.parse(h.stack[next]));
+    changed(false);
+}
+const undo = () => stepHistory(-1);
+const redo = () => stepHistory(1);
+
 /** Called after any structural change to the automaton. */
-function changed(): void {
+function changed(addHistory = true): void {
+    if (addHistory) record();
+    refreshUndoButtons();
     resetSim();
     refreshToolbar();
     canvas.render();
@@ -261,8 +322,27 @@ async function finishLink(toId: string): Promise<void> {
 }
 
 window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && canvas.linkFrom) cancelLink();
+    if (e.key === "Escape" && canvas.linkFrom) return cancelLink();
+    const t = e.target as HTMLElement;
+    if (t.closest("input, textarea, select, [contenteditable], dialog")) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    if (mod && !e.altKey) {
+        if (key === "z") {
+            e.preventDefault();
+            e.shiftKey ? redo() : undo();
+        } else if (key === "y") {
+            e.preventDefault();
+            redo();
+        }
+    } else if (!mod && !e.altKey && !e.shiftKey) {
+        if (key === "f") canvas.fit();
+        else if (key === "o") organize();
+    }
 });
+
+$("undo").addEventListener("click", undo);
+$("redo").addEventListener("click", redo);
 
 $("alphabet").addEventListener("change", (e) => {
     const a = current();
