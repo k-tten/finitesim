@@ -1,3 +1,5 @@
+![fis](banner.png)
+
 # finitesim
 
 A browser app for building and simulating finite automata (DFAs and NFAs). Written in TypeScript, bundled with esbuild, no runtime dependencies.
