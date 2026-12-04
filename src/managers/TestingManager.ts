@@ -148,7 +148,7 @@ export class TestingManager {
                 if (!target) continue;
 
                 flight.style.left = `${startX + (target.x - startX) * u}px`;
-                // Canvas text with a middle baseline is about 0.08em above a DOM
+                // Canvas text with a middle baseline is about 0.12em above a DOM
                 // line-box centre under system-ui. Keep this correction zoom-scaled.
                 flight.style.top = `${startY + (target.y - target.fontSize * 0.12 - startY) * u}px`;
                 flight.style.fontSize = `${16 + (target.fontSize - 16) * u}px`;
