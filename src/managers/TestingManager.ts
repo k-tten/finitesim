@@ -48,10 +48,19 @@ export class TestingManager {
     static #animFrame = 0;
 
     static #animDone: (() => void) | null = null;
+    static #flightToken = 0;
+    static #flightFrame = 0;
+
+    static #animationSpeed() {
+        return Number(($("stepspeed") as HTMLSelectElement)?.value ?? "1");
+    }
 
     /** Stops an animation where it is; its pending promise resolves so callers can jump to the final state. */
     static #cancelAnim() {
         this.#animToken++;
+        this.#flightToken++;
+        cancelAnimationFrame(this.#flightFrame);
+        document.querySelectorAll(".input-flight").forEach((element) => element.remove());
 
         cancelAnimationFrame(this.#animFrame);
 
@@ -94,12 +103,81 @@ export class TestingManager {
         return (id) => (getState(a, id)?.accepting ? ACCEPTED_CSS_COLOR : ACTIVE_CSS_COLOR);
     }
 
+    static #flyInputToken(symbol: string, edges: Set<string>, source: DOMRect | null) {
+        if (!source || edges.size === 0) return;
+
+        document.querySelectorAll(".input-flight").forEach((element) => element.remove());
+
+        const targets = [...edges]
+            .map((key) => {
+                const [from, to] = key.split("\u0000");
+                return { from, to };
+            })
+            .filter(({ from, to }) => SandboxManager.canvas.edgeLabelScreenPosition(from, to, symbol) !== null);
+
+        if (targets.length === 0) return;
+
+        const startX = source.left + source.width / 2;
+        const startY = source.top + source.height / 2;
+        const flightToken = ++this.#flightToken;
+        const flights: HTMLElement[] = [];
+
+        for (const { from, to } of targets) {
+            const flight = document.createElement("span");
+            flight.className = "input-flight";
+            flight.textContent = symbol;
+            flight.style.left = `${startX}px`;
+            flight.style.top = `${startY}px`;
+            document.body.appendChild(flight);
+            flights.push(flight);
+        }
+
+        const start = performance.now();
+        const speed = this.#animationSpeed();
+        const duration = speed > 0 ? (PHASE_MS * 0.75) / speed : 0;
+
+        const frame = (now: number) => {
+            if (flightToken !== this.#flightToken) return;
+
+            const u = ease(clamp01((now - start) / duration));
+            let i = 0;
+
+            for (const { from, to } of targets) {
+                const target = SandboxManager.canvas.edgeLabelScreenPosition(from, to, symbol);
+                const flight = flights[i++];
+                if (!target) continue;
+
+                flight.style.left = `${startX + (target.x - startX) * u}px`;
+                // Canvas text with a middle baseline is about 0.08em above a DOM
+                // line-box centre under system-ui. Keep this correction zoom-scaled.
+                flight.style.top = `${startY + (target.y - target.fontSize * 0.12 - startY) * u}px`;
+                flight.style.fontSize = `${16 + (target.fontSize - 16) * u}px`;
+
+                const red = Math.round(234 + (185 - 234) * u);
+                const green = Math.round(179 + (28 - 179) * u);
+                const blue = Math.round(8 + (28 - 8) * u);
+                flight.style.color = `rgb(${red}, ${green}, ${blue})`;
+            }
+
+            if (u < 1) {
+                this.#flightFrame = requestAnimationFrame(frame);
+            } else {
+                flights.forEach((flight) => flight.remove());
+            }
+        };
+
+        this.#flightFrame = requestAnimationFrame(frame);
+    }
+
     /**
      * Animates one step: the previous circle drains towards the arrow, the arrow fills, and the next circle fills.
      * ε-edges get a second pass. If the run is accepted, accepting states then fade to green.
      */
-    static #animateStep(a: Automaton, s: Sim, status: SimStatus): Promise<void> {
+    static #animateStep(a: Automaton, s: Sim, status: SimStatus, source: DOMRect | null): Promise<void> {
         const canvas = SandboxManager.canvas;
+        const speed = this.#animationSpeed();
+        if (speed === 0) return Promise.resolve();
+
         const prev = s.history[s.pos - 1];
         const symbol = s.input[s.pos - 1];
         const moved = move(a, prev, symbol);
@@ -113,7 +191,7 @@ export class TestingManager {
         const stages: Stage[] = [];
 
         const edgeStage = (edges: Set<string>, active: Set<string>, drain: Set<string>, fill: Set<string>): Stage => ({
-            ms: PHASE_MS,
+            ms: PHASE_MS / speed,
             draw: (u) => {
                 canvas.active = active;
                 canvas.activeColor = ACTIVE_CSS_COLOR;
@@ -137,7 +215,7 @@ export class TestingManager {
 
         if (status === "accepted") {
             stages.push({
-                ms: ACCEPT_FADE_MS,
+                ms: ACCEPT_FADE_MS / speed,
                 draw: (u) => {
                     canvas.anim = null;
                     canvas.active = final;
@@ -150,6 +228,8 @@ export class TestingManager {
         }
 
         if (stages.length === 0) return Promise.resolve();
+
+        this.#flyInputToken(symbol, symbolEdges, source);
 
         const token = ++this.#animToken;
 
@@ -196,6 +276,10 @@ export class TestingManager {
         const token = ++this.#showToken;
         const status = simStatus(a, s);
         const tape = $("tape");
+        const source =
+            animate && s.pos > 0
+                ? (tape.children[s.pos - 1] as HTMLElement | undefined)?.getBoundingClientRect() ?? null
+                : null;
 
         tape.replaceChildren();
 
@@ -216,7 +300,7 @@ export class TestingManager {
             result.textContent = "";
             result.className = "";
 
-            await this.#animateStep(a, s, status);
+            await this.#animateStep(a, s, status, source);
 
             if (token !== this.#showToken || this.sim !== s) return;
         }
@@ -272,7 +356,8 @@ export class TestingManager {
             await this.show();
 
             while (token === this.#playToken && this.sim === s) {
-                await sleep(STEP_DELAY_MS);
+                const speed = this.#animationSpeed();
+                await sleep(speed > 0 ? STEP_DELAY_MS / speed : 0);
 
                 if (token !== this.#playToken || this.sim !== s || !stepSim(a, s)) break;
 

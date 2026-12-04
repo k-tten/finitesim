@@ -185,6 +185,9 @@ main {
     display: block;
     margin: 6px 0;
 }
+.check select {
+    margin-left: 4px;
+}
 #tape {
     min-height: 28px;
     font: 16px ui-monospace, monospace;
@@ -199,6 +202,20 @@ main {
 #tape .cur {
     background: #fde68a;
     border-radius: 3px;
+}
+.input-flight {
+    position: fixed;
+    z-index: 1000;
+    display: block;
+    height: 1em;
+    margin: 0;
+    color: #eab308;
+    font: 16px system-ui, sans-serif;
+    line-height: 1em;
+    text-align: center;
+    white-space: nowrap;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
 }
 #result {
     font-weight: 700;

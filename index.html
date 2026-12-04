@@ -61,6 +61,15 @@
                 <h2>Test</h2>
                 <input id="input" placeholder="input string" spellcheck="false" />
                 <label class="check"><input type="checkbox" id="stepmode" checked /> Step by step</label>
+                <label class="check">Animation speed
+                    <select id="stepspeed">
+                        <option value="0.5">Slow</option>
+                        <option value="1" selected>Normal</option>
+                        <option value="2">Fast</option>
+                        <option value="4">Very fast</option>
+                        <option value="0">Instant</option>
+                    </select>
+                </label>
                 <div class="row">
                     <button id="run">Run</button>
                     <button id="step">Step</button>

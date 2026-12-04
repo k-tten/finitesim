@@ -252,6 +252,36 @@ export class FsmCanvas {
         this.render();
     }
 
+    edgeLabelScreenPosition(from: string, to: string, symbol: string): { x: number; y: number; fontSize: number } | null {
+        if (!this.#a) return null;
+
+        const edge = this.#edges.find((item) => item.from === from && item.to === to);
+        if (!edge) return null;
+
+        const rect = this.#canvas.getBoundingClientRect();
+        const view = this.#a.view;
+        this.#ctx.font = "16px system-ui, sans-serif";
+
+        const symbols = edge.label.split(",");
+        const symbolIndex = symbols.indexOf(symbol);
+        let labelX = edge.labelPos.x;
+
+        if (symbolIndex >= 0) {
+            const labelWidth = this.#ctx.measureText(edge.label).width;
+            const prefix = symbols.slice(0, symbolIndex).join(",");
+            const prefixWidth = prefix ? this.#ctx.measureText(`${prefix},`).width : 0;
+            const symbolWidth = this.#ctx.measureText(symbol).width;
+
+            labelX = edge.labelPos.x - labelWidth / 2 + prefixWidth + symbolWidth / 2;
+        }
+
+        return {
+            x: rect.left + view.x + labelX * view.zoom,
+            y: rect.top + view.y + edge.labelPos.y * view.zoom,
+            fontSize: 16 * view.zoom,
+        };
+    }
+
     render(): void {
         const c = this.#canvas;
         const dpr = window.devicePixelRatio || 1;
