@@ -1,4 +1,12 @@
-import { Automaton, EPSILON, getState, separate } from "../automaton/model";
+import {
+    Automaton,
+    EPSILON,
+    classify,
+    deadStates,
+    epsilonClosure,
+    getState,
+    separate,
+} from "../automaton/model";
 
 const R = 26;
 const MIN_ZOOM = 0.2;
@@ -13,6 +21,7 @@ interface Pt {
 interface Edge {
     from: string;
     to: string;
+    symbols: string[];
     label: string;
     p0: Pt;
     c: Pt;
@@ -40,6 +49,30 @@ const norm = (dx: number, dy: number): Pt => {
     const d = Math.hypot(dx, dy) || 1;
     return { x: dx / d, y: dy / d };
 };
+
+function convexHull(points: Pt[]): Pt[] {
+    const sorted = points
+        .slice()
+        .sort((a, b) => a.x - b.x || a.y - b.y)
+        .filter((point, index, all) => index === 0 || point.x !== all[index - 1].x || point.y !== all[index - 1].y);
+    if (sorted.length < 3) return sorted;
+
+    const cross = (o: Pt, a: Pt, b: Pt) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    const lower: Pt[] = [];
+    for (const point of sorted) {
+        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], point) <= 0) lower.pop();
+        lower.push(point);
+    }
+
+    const upper: Pt[] = [];
+    for (const point of sorted.slice().reverse()) {
+        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], point) <= 0)
+            upper.pop();
+        upper.push(point);
+    }
+
+    return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+}
 
 function loopGeometry(s: Pt, direction: Pt): { p0: Pt; c: Pt; p2: Pt; c1: Pt; c2: Pt } {
     const tangent = { x: -direction.y, y: direction.x };
@@ -91,7 +124,8 @@ function computeEdges(
         const s = getState(a, g.from);
         const d = getState(a, g.to);
         if (!s || !d) continue;
-        const label = g.symbols.sort().join(",");
+        const symbols = g.symbols.sort();
+        const label = symbols.join(",");
         const previous = previousByKey.get(`${g.from}\u0000${g.to}`);
         if (movingStateId && previous && g.from !== movingStateId && g.to !== movingStateId) {
             edges.push(previous);
@@ -105,6 +139,7 @@ function computeEdges(
             edges.push({
                 from: g.from,
                 to: g.to,
+                symbols,
                 label,
                 loop: true,
                 loopDirection: direction,
@@ -129,6 +164,7 @@ function computeEdges(
         edges.push({
             from: g.from,
             to: g.to,
+            symbols,
             label,
             loop: false,
             p0,
@@ -267,6 +303,12 @@ export class FsmCanvas {
     active = new Set<string>();
     activeColor: StateColor = "#3b82f6";
     loopsAlwaysUpright = false;
+    highlightDeadStates = false;
+    highlightMissingTransitions = false;
+    showEpsilonClosures = false;
+    highlightUntested = false;
+    untestedStates = new Set<string>();
+    untestedTransitions = new Set<string>();
     /** Edges (keyed "from\0to") currently being traversed, with progress t in 0..1. */
     /** Edge progress t (head) and r (tail receding from the source), plus circles being drained (d) or filled (f), each 0..1. */
     anim:
@@ -520,12 +562,15 @@ export class FsmCanvas {
             this.#edges = computeEdges(a, this.#edges, movingStateId, this.loopsAlwaysUpright);
             this.#edgeLayoutKey = edgeLayoutKey;
         }
+        const dead = this.highlightDeadStates ? deadStates(a) : new Set<string>();
+        const showClosures = this.showEpsilonClosures && !classify(a).deterministic;
         ctx.lineWidth = 2;
         ctx.font = "16px system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
 
         for (const e of this.#edges) this.#drawEdge(e);
+        if (showClosures) this.#drawEpsilonClosureLoops(a);
 
         if (a.start) {
             const s = getState(a, a.start);
@@ -541,7 +586,13 @@ export class FsmCanvas {
             const fillColor = typeof color === "string" ? color : color(s.id);
             ctx.beginPath();
             ctx.arc(s.x, s.y, R, 0, Math.PI * 2);
-            ctx.fillStyle = on ? fillColor : "#ffffff";
+            ctx.fillStyle = on
+                ? fillColor
+                : dead.has(s.id)
+                  ? "#fce7f3"
+                  : this.highlightUntested && this.untestedStates.has(s.id)
+                    ? "#ffedd5"
+                    : "#ffffff";
             ctx.fill();
             let level = on ? 1 : 0;
             const an = this.anim;
@@ -566,17 +617,31 @@ export class FsmCanvas {
                 else ctx.fillRect(R * (1 - 2 * amount), -R, R * 2 * amount, 2 * R);
                 ctx.restore();
             }
-            ctx.strokeStyle = "#1f2937";
+            const untested = this.highlightUntested && this.untestedStates.has(s.id);
+            ctx.strokeStyle = untested ? "#d97706" : "#1f2937";
             ctx.lineWidth = 2;
+            ctx.setLineDash(untested ? [4, 3] : []);
             ctx.stroke();
+            ctx.setLineDash([]);
             if (s.accepting) {
                 ctx.beginPath();
                 ctx.arc(s.x, s.y, R - 5, 0, Math.PI * 2);
+                ctx.strokeStyle = "#1f2937";
                 ctx.stroke();
             }
             ctx.fillStyle = level > 0.5 ? "#ffffff" : "#111827";
             this.#drawName(s.id, s.x, s.y);
+            if (showClosures) {
+                const closure = epsilonClosure(a, [s.id]);
+                const members = a.states.filter((state) => closure.has(state.id)).map((state) => state.id);
+                ctx.font = "11px system-ui, sans-serif";
+                ctx.fillStyle = "#6b21a8";
+                ctx.fillText(`ε: {${members.join(", ")}}`, s.x, s.y + R + 12);
+                ctx.font = "16px system-ui, sans-serif";
+            }
         }
+
+        this.#drawMissingTransitions(a);
 
         if (withLink && this.linkFrom) {
             const s = getState(a, this.linkFrom);
@@ -590,6 +655,88 @@ export class FsmCanvas {
                 ctx.setLineDash([]);
             }
         }
+    }
+
+    #drawEpsilonClosureLoops(a: Automaton): void {
+        const closures = new Map<string, typeof a.states>();
+        for (const state of a.states) {
+            const closure = epsilonClosure(a, [state.id]);
+            const members = a.states.filter((candidate) => closure.has(candidate.id));
+            if (members.length < 2) continue;
+
+            const key = members.map((member) => member.id).sort().join("\u0000");
+            if (!closures.has(key)) closures.set(key, members);
+        }
+
+        const ctx = this.#ctx;
+        ctx.save();
+        ctx.strokeStyle = "#a78bfa";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 4]);
+        for (const members of closures.values()) {
+            const hull = convexHull(members.map((state) => ({ x: state.x, y: state.y })));
+            const radius = R + 10;
+            ctx.beginPath();
+            if (hull.length === 1) {
+                ctx.arc(hull[0].x, hull[0].y, radius, 0, Math.PI * 2);
+            } else if (hull.length === 2) {
+                const [first, second] = hull;
+                const angle = Math.atan2(second.y - first.y, second.x - first.x);
+                const normal = { x: Math.cos(angle - Math.PI / 2), y: Math.sin(angle - Math.PI / 2) };
+                const startAngle = angle - Math.PI / 2;
+                ctx.moveTo(first.x + normal.x * radius, first.y + normal.y * radius);
+                ctx.lineTo(second.x + normal.x * radius, second.y + normal.y * radius);
+                ctx.arc(second.x, second.y, radius, startAngle, startAngle + Math.PI);
+                ctx.lineTo(first.x - normal.x * radius, first.y - normal.y * radius);
+                ctx.arc(first.x, first.y, radius, startAngle + Math.PI, startAngle + Math.PI * 2);
+                ctx.closePath();
+            } else {
+                const edgeNormal = (from: Pt, to: Pt) => norm(to.y - from.y, from.x - to.x);
+                const firstPrevious = hull[hull.length - 1];
+                const firstNormal = edgeNormal(firstPrevious, hull[0]);
+                ctx.moveTo(
+                    hull[0].x + firstNormal.x * radius,
+                    hull[0].y + firstNormal.y * radius,
+                );
+                for (let i = 0; i < hull.length; i++) {
+                    const point = hull[i];
+                    const previous = hull[(i + hull.length - 1) % hull.length];
+                    const next = hull[(i + 1) % hull.length];
+                    const previousNormal = edgeNormal(previous, point);
+                    const nextNormal = edgeNormal(point, next);
+                    ctx.arc(
+                        point.x,
+                        point.y,
+                        radius,
+                        Math.atan2(previousNormal.y, previousNormal.x),
+                        Math.atan2(nextNormal.y, nextNormal.x),
+                    );
+                    ctx.lineTo(next.x + nextNormal.x * radius, next.y + nextNormal.y * radius);
+                }
+                ctx.closePath();
+            }
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    #drawMissingTransitions(a: Automaton): void {
+        if (!this.highlightMissingTransitions || !classify(a).deterministic) return;
+
+        const present = new Set(a.transitions.map((transition) => `${transition.from}\u0000${transition.symbol}`));
+        const ctx = this.#ctx;
+        ctx.save();
+        ctx.font = "11px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (const state of a.states) {
+            const symbols = a.alphabet.filter((symbol) => !present.has(`${state.id}\u0000${symbol}`));
+            if (symbols.length === 0) continue;
+
+            ctx.fillStyle = "#9ca3af";
+            ctx.fillText(`Missing: ${symbols.join(", ")}`, state.x, state.y - R - 12);
+        }
+        ctx.restore();
     }
 
     /** Renders the automaton (fitted to its bounds) into an offscreen canvas, optionally with a caption header. */
@@ -693,12 +840,24 @@ export class FsmCanvas {
 
     #drawEdge(e: Edge): void {
         const ctx = this.#ctx;
-        const an = this.anim && this.anim.edges.has(`${e.from}\u0000${e.to}`) ? this.anim : null;
+        const key = `${e.from}\u0000${e.to}`;
+        const an = this.anim && this.anim.edges.has(key) ? this.anim : null;
+        const untestedSymbols = this.highlightUntested
+            ? new Set(
+                  e.symbols.filter((symbol) =>
+                      this.untestedTransitions.has(
+                          `${e.from}\u0000${e.to}\u0000${symbol === EPSILON ? "" : symbol}`,
+                      ),
+                  ),
+              )
+            : new Set<string>();
+        const untested = untestedSymbols.size > 0;
         const range: [number, number] | undefined =
             an && !an.reveal ? [clamp01((an.r - 0.9) / 0.1), clamp01((an.t - 0.9) / 0.1)] : undefined;
         if (!an?.reveal) {
-            ctx.strokeStyle = "#1f2937";
+            ctx.strokeStyle = untested ? "#d97706" : "#1f2937";
             ctx.lineWidth = 2;
+            ctx.setLineDash(untested ? [5, 4] : []);
             ctx.beginPath();
             ctx.moveTo(e.p0.x, e.p0.y);
             if (e.loop) {
@@ -706,16 +865,31 @@ export class FsmCanvas {
                 const { c1, c2 } = loopGeometry(s, e.loopDirection ?? { x: 0, y: -1 });
                 ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, e.p2.x, e.p2.y);
                 ctx.stroke();
-                this.#arrow(c2, e.p2, false, range);
+                this.#arrow(c2, e.p2, false, range, untested ? "#d97706" : "#1f2937");
             } else {
                 ctx.quadraticCurveTo(e.c.x, e.c.y, e.p2.x, e.p2.y);
                 ctx.stroke();
-                this.#arrow(e.c, e.p2, false, range);
+                this.#arrow(e.c, e.p2, false, range, untested ? "#d97706" : "#1f2937");
             }
+            ctx.setLineDash([]);
         }
         if (an && an.t > 0) this.#drawProgress(e, an.r, an.t);
-        ctx.fillStyle = "#b91c1c";
-        ctx.fillText(e.label, e.labelPos.x, e.labelPos.y);
+        const commaWidth = ctx.measureText(",").width;
+        const labelWidth = e.symbols.reduce((width, symbol) => width + ctx.measureText(symbol).width, 0) +
+            Math.max(0, e.symbols.length - 1) * commaWidth;
+        let labelX = e.labelPos.x - labelWidth / 2;
+        for (let i = 0; i < e.symbols.length; i++) {
+            const symbol = e.symbols[i];
+            const symbolWidth = ctx.measureText(symbol).width;
+            ctx.fillStyle = untestedSymbols.has(symbol) ? "#b45309" : "#b91c1c";
+            ctx.fillText(symbol, labelX + symbolWidth / 2, e.labelPos.y);
+            labelX += symbolWidth;
+            if (i < e.symbols.length - 1) {
+                ctx.fillStyle = "#b91c1c";
+                ctx.fillText(",", labelX + commaWidth / 2, e.labelPos.y);
+                labelX += commaWidth;
+            }
+        }
     }
 
     #pointAt(e: Edge, t: number): Pt {
@@ -755,7 +929,7 @@ export class FsmCanvas {
     }
 
     /** Draws an arrowhead; `blue` = [from, to] fractions (base to tip) of the head shown in the highlight colour. */
-    #arrow(from: Pt, to: Pt, shaft: boolean, blue?: [number, number]): void {
+    #arrow(from: Pt, to: Pt, shaft: boolean, blue?: [number, number], color = "#1f2937"): void {
         const ctx = this.#ctx;
         const ang = Math.atan2(to.y - from.y, to.x - from.x);
         if (shaft) {
@@ -783,9 +957,9 @@ export class FsmCanvas {
             ctx.restore();
         };
         const [lo, hi] = blue && blue[1] > blue[0] ? blue : [0, 0];
-        fill("#1f2937", 0, lo);
+        fill(color, 0, lo);
         fill("#3b82f6", lo, hi);
-        fill("#1f2937", hi, 1);
+        fill(color, hi, 1);
     }
 }
 

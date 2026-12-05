@@ -343,6 +343,62 @@ main {
 #side input#input {
     width: 100%;
 }
+#batch-cases {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.batch-help {
+    margin: 0 0 6px;
+    color: #4b5563;
+    font-size: 12px;
+}
+.batch-case {
+    display: flex;
+    gap: 4px;
+}
+.batch-case-input {
+    flex: 1;
+    min-width: 0;
+}
+#batch-epsilon {
+    min-width: 34px;
+    font-size: 18px;
+    line-height: 1;
+}
+#batch-run {
+    flex: 1;
+}
+#batch-summary {
+    margin: 6px 0;
+    color: #4b5563;
+    font-size: 12px;
+}
+#batch-results {
+    max-height: 180px;
+    margin: 0;
+    padding-left: 24px;
+    overflow: auto;
+    font: 12px ui-monospace, monospace;
+}
+#batch-results li {
+    padding: 2px 0;
+}
+.batch-accepted {
+    color: #15803d;
+}
+.batch-rejected,
+.batch-invalid {
+    color: #b91c1c;
+}
+.batch-case-input {
+    display: block;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    font: 13px ui-monospace, monospace;
+}
 .row {
     display: flex;
     gap: 6px;

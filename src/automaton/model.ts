@@ -145,6 +145,41 @@ export function completeness(a: Automaton): { complete: boolean; missing: string
     return { complete: missing.length === 0, missing };
 }
 
+/** Reachable states with no path to an accepting state. */
+export function deadStates(a: Automaton): Set<string> {
+    if (!a.start) return new Set();
+
+    const reachable = new Set([a.start]);
+    const queue = [a.start];
+    for (let i = 0; i < queue.length; i++) {
+        for (const transition of a.transitions) {
+            if (transition.from === queue[i] && !reachable.has(transition.to)) {
+                reachable.add(transition.to);
+                queue.push(transition.to);
+            }
+        }
+    }
+
+    const canAccept = new Set(a.states.filter((state) => state.accepting).map((state) => state.id));
+    const reverse = new Map<string, string[]>();
+    for (const transition of a.transitions) {
+        const sources = reverse.get(transition.to) ?? [];
+        sources.push(transition.from);
+        reverse.set(transition.to, sources);
+    }
+    const acceptingQueue = [...canAccept];
+    for (let i = 0; i < acceptingQueue.length; i++) {
+        for (const source of reverse.get(acceptingQueue[i]) ?? []) {
+            if (!canAccept.has(source)) {
+                canAccept.add(source);
+                acceptingQueue.push(source);
+            }
+        }
+    }
+
+    return new Set([...reachable].filter((id) => !canAccept.has(id)));
+}
+
 const clone = (a: Automaton, name: string): Automaton => ({
     ...JSON.parse(JSON.stringify(a)),
     id: Math.random().toString(36).slice(2, 10),

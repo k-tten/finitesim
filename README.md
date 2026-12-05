@@ -12,8 +12,11 @@ A browser app for building and simulating finite automata (DFAs and NFAs). Writt
 - **Right-click menus**: add a state, toggle accepting, add a transition (click the target state, then enter the symbol; leave empty for ε), delete.
 - **Live tags**: DFA / NFA and Complete / Incomplete.
 - **Organize**: force-directed layout plus horizontal leveling.
+- **Canvas settings**: highlight reachable dead states, list missing DFA symbols above each state, and annotate/outline NFA ε-closures.
 - **Testing area**:
     - run a string step by step (animated) or instantly
+    - pause, resume, and rewind animated runs
+    - run newline-separated batch tests without animation and highlight untested states/transitions until reset (`Insert ε` enters an empty-string case)
     - generate random accepted strings
     - show the regular grammar and a regex for the language
 - **Transition table**: add states, edit/paste tab-separated transitions, mark accepting states with `*` in a sequential state column, and right-click state labels to toggle accepting; empty DFA cells highlight missing transitions.

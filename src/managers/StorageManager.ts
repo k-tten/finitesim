@@ -1,12 +1,11 @@
 import { Automaton } from "../automaton/model";
 import { SAVE_DELAY, STORAGE_KEY } from "../constants";
+import type { SettingsData } from "./SettingsManager";
 
 export interface Saved {
     tabs: Automaton[];
     active: string;
-    settings?: {
-        loopsAlwaysUpright?: boolean;
-    };
+    settings?: SettingsData;
 }
 
 export class StorageManager {

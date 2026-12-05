@@ -18,6 +18,7 @@ import { menu } from "../contextmenu/menu";
 import { $ } from "../dom";
 import { HistoryManager } from "./HistoryManager";
 import { ModalManager } from "./ModalManager";
+import { SettingsManager } from "./SettingsManager";
 import { StorageManager } from "./StorageManager";
 import { TabsManager } from "./TabsManager";
 import { TestingManager } from "./TestingManager";
@@ -29,8 +30,6 @@ export class SandboxManager {
     static tabs: Automaton[] = [];
 
     static activeId = "";
-
-    static loopsAlwaysUpright = false;
 
     /** Bumped to cancel any running layout animation. */
     static layoutToken = 0;
@@ -46,7 +45,6 @@ export class SandboxManager {
 
         this.tabs = saved?.tabs ?? [createAutomaton("Automaton 1")];
         this.activeId = saved && this.tabs.some((t) => t.id === saved.active) ? saved.active : this.tabs[0].id;
-        this.loopsAlwaysUpright = saved?.settings?.loopsAlwaysUpright ?? false;
 
         this.canvas = new FsmCanvas($("canvas") as HTMLCanvasElement, {
             onChange: () => {
@@ -57,8 +55,7 @@ export class SandboxManager {
             onContext: (x, y, hit, world) => menu(x, y, hit, world),
             onLinkTarget: (id) => void this.finishLink(id),
         });
-        this.canvas.loopsAlwaysUpright = this.loopsAlwaysUpright;
-        ($("loops-always-upright") as HTMLInputElement).checked = this.loopsAlwaysUpright;
+        SettingsManager.setup(this.canvas, saved?.settings, () => this.persist());
 
         TabsManager.render();
 
@@ -72,6 +69,8 @@ export class SandboxManager {
 
         this.listen();
 
+        TestingManager.restoreCurrentTab();
+
         this.openShared();
 
         return this;
@@ -81,17 +80,17 @@ export class SandboxManager {
         StorageManager.save({
             tabs: this.tabs,
             active: this.activeId,
-            settings: { loopsAlwaysUpright: this.loopsAlwaysUpright },
+            settings: SettingsManager.save(),
         });
     }
 
     /** Called after any structural change to the automaton. */
-    static changed(addHistory = true) {
+    static changed(addHistory = true, resetTesting = true) {
         if (addHistory) HistoryManager.record();
 
         HistoryManager.refresh();
 
-        TestingManager.reset();
+        if (resetTesting) TestingManager.reset();
 
         TransitionTableManager.render();
 
@@ -163,10 +162,13 @@ export class SandboxManager {
 
     // ---------- tabs ----------
 
-    static selectTab(id: string) {
+    static selectTab(id: string, savePrevious = true) {
         this.layoutToken++;
 
         this.cancelLink();
+
+        if (savePrevious) TestingManager.saveCurrentTab();
+        TestingManager.stopPlayer();
 
         this.activeId = id;
 
@@ -180,16 +182,18 @@ export class SandboxManager {
         $("grammar").textContent = "";
         $("regex").textContent = "";
 
-        this.changed();
+        this.changed(false, false);
+        TestingManager.restoreCurrentTab();
     }
 
     static closeTab(id: string) {
         const i = this.tabs.findIndex((t) => t.id === id);
 
+        TestingManager.removeTab(id);
         this.tabs.splice(i, 1);
 
         if (id === this.activeId) {
-            this.selectTab(this.tabs[Math.max(0, i - 1)].id);
+            this.selectTab(this.tabs[Math.max(0, i - 1)].id, false);
         } else {
             TabsManager.render();
 
@@ -539,12 +543,6 @@ export class SandboxManager {
 
     static listen() {
         $("alphabet").addEventListener("change", (e) => this.setAlphabet(e.target as HTMLInputElement));
-        $("loops-always-upright").addEventListener("change", (event) => {
-            this.loopsAlwaysUpright = (event.target as HTMLInputElement).checked;
-            this.canvas.loopsAlwaysUpright = this.loopsAlwaysUpright;
-            this.canvas.render();
-            this.persist();
-        });
 
         $("todfa").addEventListener("click", () => void this.convertToDfa());
         $("complete").addEventListener("click", () => this.completeCurrent());
