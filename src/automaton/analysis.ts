@@ -1,4 +1,4 @@
-import { Automaton, EPSILON } from "./model";
+import { Automaton, EPSILON, ensurePda } from "./model";
 
 type Re = { s: string; p: number } | null; // p: 0 union, 1 concat, 2 atom/star; null = empty set
 
@@ -82,6 +82,9 @@ export function toGrammar(a: Automaton): string {
 
 /** Random walks restricted to states that can still reach an accepting state. */
 export function generateAccepted(a: Automaton, count: number, maxLen = 10): string[] {
+    if (a.type === "pushdown") {
+        return generateAcceptedPda(a, count, maxLen);
+    }
     if (!a.start) return [];
     const dist = new Map<string, number>();
     const queue: string[] = [];
@@ -123,5 +126,45 @@ export function generateAccepted(a: Automaton, count: number, maxLen = 10): stri
             cur = t.to;
         }
     }
+    return [...found].sort((x, y) => x.length - y.length || x.localeCompare(y));
+}
+
+function generateAcceptedPda(a: Automaton, count: number, maxLen: number): string[] {
+    if (!a.start) return [];
+    const pda = ensurePda(a);
+    const accepting = new Set(a.states.filter((state) => state.accepting).map((state) => state.id));
+    const maxStackDepth = Math.max(32, maxLen);
+    const maxConfigurations = 100_000;
+    const queue = [{ state: a.start, input: "", stack: pda.initialStackSymbol ?? "" }];
+    const visited = new Set([`${a.start}\u0000\u0000${pda.initialStackSymbol ?? ""}`]);
+    const found = new Set<string>();
+    const outgoing = new Map<string, typeof pda.transitions>();
+    for (const transition of pda.transitions) {
+        const transitions = outgoing.get(transition.from) ?? [];
+        transitions.push(transition);
+        outgoing.set(transition.from, transitions);
+    }
+
+    for (let cursor = 0; cursor < queue.length && cursor < maxConfigurations && found.size < count; cursor++) {
+        const current = queue[cursor];
+        if (accepting.has(current.state)) found.add(current.input);
+
+        const stackSymbols = Array.from(current.stack);
+        for (const transition of outgoing.get(current.state) ?? []) {
+            if (transition.popSymbol && stackSymbols[0] !== transition.popSymbol) continue;
+            const input = current.input + transition.inputSymbol;
+            if (Array.from(input).length > maxLen) continue;
+
+            const remainder = transition.popSymbol ? stackSymbols.slice(1).join("") : current.stack;
+            const stack = transition.pushString + remainder;
+            if (Array.from(stack).length > maxStackDepth) continue;
+
+            const key = `${transition.to}\u0000${input}\u0000${stack}`;
+            if (visited.has(key) || queue.length >= maxConfigurations) continue;
+            visited.add(key);
+            queue.push({ state: transition.to, input, stack });
+        }
+    }
+
     return [...found].sort((x, y) => x.length - y.length || x.localeCompare(y));
 }

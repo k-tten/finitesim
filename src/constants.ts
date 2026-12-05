@@ -14,7 +14,7 @@ export const ACCEPT_FADE_MS = 700;
 
 export const STEP_DELAY_MS = 350;
 
-export const MAX_GENERATED = 50;
+export const MAX_GENERATED = 100;
 
 export const ACTIVE_CSS_COLOR = "#3b82f6";
 

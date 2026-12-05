@@ -717,10 +717,14 @@ export class TestingManager {
 
         list.replaceChildren();
 
-        const strings = generateAccepted(a, n);
+        const maxLen = a.type === "pushdown" ? Math.max(10, n * 2) : 10;
+        const strings = generateAccepted(a, n, maxLen);
 
         if (strings.length === 0) {
-            list.textContent = "No accepted strings (language is empty).";
+            list.textContent =
+                a.type === "pushdown"
+                    ? "No accepted strings found within the generation bounds."
+                    : "No accepted strings (language is empty).";
 
             return;
         }
@@ -729,13 +733,17 @@ export class TestingManager {
             const li = document.createElement("li");
 
             li.textContent = s === "" ? EPSILON : s;
-            li.title = "Click to test";
+            li.title = a.type === "pushdown" ? "Generated accepted string" : "Click to test";
 
-            li.addEventListener("click", () => {
-                ($("input") as HTMLInputElement).value = s;
+            if (a.type !== "pushdown") {
+                li.addEventListener("click", () => {
+                    ($("input") as HTMLInputElement).value = s;
 
-                $("run").click();
-            });
+                    $("run").click();
+                });
+            } else {
+                li.className = "generated-pda-string";
+            }
 
             list.appendChild(li);
         }

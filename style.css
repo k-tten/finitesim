@@ -512,6 +512,14 @@ main {
     font-family: ui-monospace, monospace;
     cursor: pointer;
 }
+#genlist li.generated-pda-string {
+    cursor: default;
+}
+#pda-generation-help {
+    margin: 0 0 6px;
+    color: #4b5563;
+    font-size: 12px;
+}
 pre {
     margin: 0;
     padding: 8px;

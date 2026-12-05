@@ -147,60 +147,69 @@
                 <div id="pda-transition-editor" hidden></div>
             </section>
             <aside id="side">
-                <h2>Test</h2>
-                <input id="input" placeholder="input string" spellcheck="false" />
-                <label class="check"><input type="checkbox" id="stepmode" checked /> Step by step</label>
-                <label class="check"
-                    >Animation speed
-                    <select id="stepspeed">
-                        <option value="0.5">Slow</option>
-                        <option value="1" selected>Normal</option>
-                        <option value="2">Fast</option>
-                        <option value="4">Very fast</option>
-                        <option value="0">Instant</option>
-                    </select>
-                </label>
-                <div class="row">
-                    <button id="run">Run</button>
-                    <button id="step">Step</button>
-                    <button id="reset">Reset</button>
-                </div>
-                <div class="row">
-                    <button id="pause" disabled>Pause</button>
-                    <button id="rewind" disabled>Rewind</button>
-                </div>
-                <div class="row">
-                    <button id="savestep">Save step image</button>
-                    <button id="saveall">Save all steps</button>
-                </div>
-                <div id="tape"></div>
-                <div id="result"></div>
+                <div id="finite-test-tools">
+                    <h2>Test</h2>
+                    <input id="input" placeholder="input string" spellcheck="false" />
+                    <label class="check"><input type="checkbox" id="stepmode" checked /> Step by step</label>
+                    <label class="check"
+                        >Animation speed
+                        <select id="stepspeed">
+                            <option value="0.5">Slow</option>
+                            <option value="1" selected>Normal</option>
+                            <option value="2">Fast</option>
+                            <option value="4">Very fast</option>
+                            <option value="0">Instant</option>
+                        </select>
+                    </label>
+                    <div class="row">
+                        <button id="run">Run</button>
+                        <button id="step">Step</button>
+                        <button id="reset">Reset</button>
+                    </div>
+                    <div class="row">
+                        <button id="pause" disabled>Pause</button>
+                        <button id="rewind" disabled>Rewind</button>
+                    </div>
+                    <div class="row">
+                        <button id="savestep">Save step image</button>
+                        <button id="saveall">Save all steps</button>
+                    </div>
+                    <div id="tape"></div>
+                    <div id="result"></div>
 
-                <h2>Batch tests</h2>
-                <p class="batch-help">
-                    Enter one test string per row. Use ε for the empty string. Press Space to add a row.
-                </p>
-                <div id="batch-cases" aria-label="Batch test cases"></div>
-                <div class="row">
-                    <button id="batch-epsilon" type="button" title="Add an empty-string test case">ε</button>
-                    <button id="batch-run">Run all</button>
+                    <h2>Batch tests</h2>
+                    <p class="batch-help">
+                        Enter one test string per row. Use ε for the empty string. Press Space to add a row.
+                    </p>
+                    <div id="batch-cases" aria-label="Batch test cases"></div>
+                    <div class="row">
+                        <button id="batch-epsilon" type="button" title="Add an empty-string test case">ε</button>
+                        <button id="batch-run">Run all</button>
+                    </div>
+                    <p id="batch-summary" role="status" aria-live="polite"></p>
+                    <ol id="batch-results" aria-live="polite"></ol>
                 </div>
-                <p id="batch-summary" role="status" aria-live="polite"></p>
-                <ol id="batch-results" aria-live="polite"></ol>
 
-                <h2>Accepted strings</h2>
-                <div class="row">
-                    <input type="number" id="gencount" value="10" min="1" max="50" />
-                    <button id="gen">Generate</button>
+                <section id="accepted-strings">
+                    <h2>Accepted strings</h2>
+                    <p id="pda-generation-help" hidden>
+                        PDA search length scales with the requested count; stack depth and total search are bounded.
+                    </p>
+                    <div class="row">
+                        <input type="number" id="gencount" value="10" min="1" max="100" />
+                        <button id="gen">Generate</button>
+                    </div>
+                    <ul id="genlist"></ul>
+                </section>
+
+                <div id="finite-language-tools">
+                    <h2>Language</h2>
+                    <button id="lang">Grammar &amp; regex</button>
+                    <h3>Regular grammar</h3>
+                    <pre id="grammar"></pre>
+                    <h3>Regex</h3>
+                    <pre id="regex"></pre>
                 </div>
-                <ul id="genlist"></ul>
-
-                <h2>Language</h2>
-                <button id="lang">Grammar &amp; regex</button>
-                <h3>Regular grammar</h3>
-                <pre id="grammar"></pre>
-                <h3>Regex</h3>
-                <pre id="regex"></pre>
             </aside>
         </main>
 
