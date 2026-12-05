@@ -1,3 +1,4 @@
+import { layoutStep, levelLayout } from "../automaton/layout";
 import {
     Automaton,
     EPSILON,
@@ -5,12 +6,12 @@ import {
     classify,
     completeness,
     createAutomaton,
+    isMinimizedDfa,
     makeComplete,
-    minimizeDfa,
+    minimizeDfaWithSteps,
     parseAlphabet,
     toDfaWithSteps,
 } from "../automaton/model";
-import { breakCollinearSymmetry, layoutStep, levelLayout } from "../automaton/layout";
 import { importJson, sharedJson } from "../automaton/serialize";
 import { FsmCanvas } from "../canvas/FsmCanvas";
 import { ACTIVE_CSS_COLOR, DEFAULT_HINT, MAX_NAME_LENGTH } from "../constants";
@@ -33,6 +34,8 @@ export class SandboxManager {
 
     /** Bumped to cancel any running layout animation. */
     static layoutToken = 0;
+
+    static #minimizedStatusCache: { automaton: Automaton; signature: string; minimized: boolean } | null = null;
 
     static canvas: FsmCanvas;
 
@@ -110,13 +113,27 @@ export class SandboxManager {
         const badge = $("badge");
         const full = $("badge2");
         const c = classify(a);
+        const isPushdown = a.type === "pushdown";
 
-        $("todfa").hidden = a.states.length === 0 || c.deterministic;
-        $("minimize").hidden = a.states.length === 0 || !c.deterministic;
-        $("complete").hidden = a.states.length === 0 || completeness(a).complete;
-        $("compare-automata").hidden = this.tabs.length < 2;
+        $("todfa").hidden = isPushdown || a.states.length === 0 || c.deterministic;
+        const minimizeButton = $("minimize") as HTMLButtonElement;
+        const canMinimize = !isPushdown && a.states.length > 0 && c.deterministic;
+        minimizeButton.hidden = !canMinimize;
+        const alreadyMinimized = canMinimize && this.#isAlreadyMinimized(a);
+        minimizeButton.disabled = alreadyMinimized;
+        minimizeButton.title = alreadyMinimized ? "Already minimized" : "";
+        $("complete").hidden = isPushdown || a.states.length === 0 || completeness(a).complete;
+        $("compare-automata").hidden = this.tabs.length < 2 || this.tabs.some((tab) => tab.type === "pushdown");
 
         full.hidden = a.states.length === 0;
+
+        if (isPushdown) {
+            badge.className = "pda";
+            badge.textContent = "Pushdown";
+            badge.title = "Pushdown automaton editing and simulation are not available yet.";
+            full.hidden = true;
+            return;
+        }
 
         if (a.states.length === 0) {
             badge.className = "";
@@ -144,6 +161,21 @@ export class SandboxManager {
 
         hint.textContent = text;
         hint.className = link ? "link" : "";
+    }
+
+    static #isAlreadyMinimized(a: Automaton): boolean {
+        const signature = JSON.stringify([
+            a.start,
+            a.alphabet,
+            a.states.map((state) => [state.id, state.accepting]),
+            a.transitions.map((transition) => [transition.from, transition.to, transition.symbol]),
+        ]);
+        const cached = this.#minimizedStatusCache;
+        if (cached?.automaton === a && cached.signature === signature) return cached.minimized;
+
+        const minimized = isMinimizedDfa(a);
+        this.#minimizedStatusCache = { automaton: a, signature, minimized };
+        return minimized;
     }
 
     static cancelLink() {
@@ -209,6 +241,126 @@ export class SandboxManager {
 
         if (needsLayout) this.organize();
         else this.canvas.fit();
+    }
+
+    static async animateRegexConstruction(automaton: Automaton) {
+        const states = [...automaton.states];
+        const transitions = [...automaton.transitions];
+        const start = automaton.start;
+
+        if (states.length > 80) {
+            const columns = Math.ceil(Math.sqrt(states.length));
+            const rows = Math.ceil(states.length / columns);
+            states.forEach((state, index) => {
+                state.x = ((index % columns) - (columns - 1) / 2) * 90;
+                state.y = (Math.floor(index / columns) - (rows - 1) / 2) * 90;
+            });
+        } else {
+            const radius = Math.max(80, (states.length * 82) / (Math.PI * 2));
+            states.forEach((state, index) => {
+                const angle = (index / states.length) * Math.PI * 2 - Math.PI;
+                state.x = Math.cos(angle) * radius;
+                state.y = Math.sin(angle) * radius;
+            });
+        }
+
+        const animate =
+            states.length <= 80 &&
+            transitions.length <= 240;
+        this.openAutomaton(automaton, false);
+        if (!animate) return;
+
+        type Action = { state: (typeof states)[number] } | { transition: (typeof transitions)[number] };
+        const actions: Action[] = [];
+        const visible = new Set<string>();
+        const addState = (id: string) => {
+            if (visible.has(id)) return;
+            const state = states.find((candidate) => candidate.id === id);
+            if (!state) throw new Error(`Missing state ${id} during Thompson construction.`);
+            visible.add(id);
+            actions.push({ state });
+        };
+        const outgoing = new Map<string, typeof transitions>();
+        for (const transition of transitions) {
+            const edges = outgoing.get(transition.from) ?? [];
+            edges.push(transition);
+            outgoing.set(transition.from, edges);
+        }
+        for (const state of states) {
+            addState(state.id);
+            for (const transition of outgoing.get(state.id) ?? []) {
+                addState(transition.to);
+                actions.push({ transition });
+            }
+        }
+
+        const view = { ...automaton.view };
+        automaton.states = [];
+        automaton.transitions = [];
+        automaton.start = null;
+        this.canvas.active = new Set();
+        this.canvas.render();
+
+        const progress = ModalManager.startProgress("Building NFA from regex", "Applying Thompson's construction…");
+        let organized = false;
+        try {
+            const duration = 1600;
+            const startTime = performance.now();
+            let processed = 0;
+            let lastRender = startTime;
+            let layoutTemperature = 24;
+            await this.#pause(duration, () => {
+                const now = performance.now();
+                if (now - lastRender < 70 && now - startTime < duration) return;
+                lastRender = now;
+                const elapsed = Math.min(duration, now - startTime);
+                const target = Math.ceil((actions.length * elapsed) / duration);
+                let addedState = false;
+                while (processed < target) {
+                    const action = actions[processed++];
+                    if ("state" in action) {
+                        automaton.states.push(action.state);
+                        if (automaton.start === null && action.state.id === start) automaton.start = start;
+                        this.canvas.active = new Set([action.state.id]);
+                        addedState = true;
+                    } else {
+                        automaton.transitions.push(action.transition);
+                    }
+                }
+                if (addedState) layoutTemperature = Math.max(layoutTemperature, 18);
+                if (automaton.states.length > 1) {
+                    layoutStep(automaton, layoutTemperature);
+                    layoutTemperature = Math.max(1, layoutTemperature - 0.8);
+                }
+                this.canvas.render();
+                progress.update(
+                    `Building and organizing NFA: ${processed} of ${actions.length} components`,
+                    elapsed / duration,
+                );
+            });
+            while (processed < actions.length) {
+                const action = actions[processed++];
+                if ("state" in action) {
+                    automaton.states.push(action.state);
+                    if (automaton.start === null && action.state.id === start) automaton.start = start;
+                } else {
+                    automaton.transitions.push(action.transition);
+                }
+            }
+            this.organizeNow();
+            organized = true;
+        } catch (error) {
+            this.setHint(`Thompson construction animation failed: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+            automaton.states = states;
+            automaton.transitions = transitions;
+            automaton.start = start;
+            if (!organized) automaton.view = view;
+            this.canvas.active = new Set();
+            this.canvas.render();
+            this.changed();
+            progress.close();
+        }
     }
 
     /** Adds a deserialized automaton as a new tab; shared by file import (and future AI generation). */
@@ -279,7 +431,6 @@ export class SandboxManager {
         const a = this.current;
         const token = ++this.layoutToken;
         const total = 300;
-        breakCollinearSymmetry(a);
 
         const startedAt = performance.now();
         let i = 0;
@@ -320,22 +471,14 @@ export class SandboxManager {
         const a = this.current;
         ++this.layoutToken;
         const total = 300;
-        breakCollinearSymmetry(a);
         for (let i = 0; i < total; i++) layoutStep(a, 60 * (1 - i / total) + 1);
         levelLayout(a);
         this.canvas.fitView();
     }
 
     static async convertToDfa() {
-        const showSteps = await ModalManager.choose(
-            "Would you like to see the subset-construction steps before converting?",
-            "Yes, show steps",
-            "No, convert",
-        );
-        if (showSteps === null) return;
-
         const { automaton, steps } = toDfaWithSteps(this.current);
-        if (showSteps && !(await ModalManager.showDfaSteps(steps))) return;
+        if (!SettingsManager.skipSteps && !(await ModalManager.showDfaSteps(steps))) return;
 
         await this.#animateDfaConversion(automaton, steps);
     }
@@ -395,7 +538,17 @@ export class SandboxManager {
         });
     }
 
-    static async #animateDfaConversion(dfa: Automaton, steps: DfaConstructionStep[]) {
+    static async #animateDfaConversion(
+        dfa: Automaton,
+        steps: DfaConstructionStep[],
+        progressText = {
+            title: "Converting NFA to DFA",
+            preparing: "Preparing conversion…",
+            complete: "Conversion complete.",
+            failure: "DFA conversion animation failed",
+        },
+        clearHistoryOnComplete = false,
+    ) {
         if (steps.length === 0) {
             this.openAutomaton(dfa, false);
             return;
@@ -404,9 +557,16 @@ export class SandboxManager {
         const sourceId = this.activeId;
         const tablePanel = $("table-panel");
         const tableWasVisible = !tablePanel.hidden;
-        const progress = ModalManager.startDfaConversionProgress();
+        const progress = ModalManager.startProgress(progressText.title, progressText.preparing);
 
         try {
+            const stateCount = dfa.states.length;
+            const initialRadius = Math.max(80, (stateCount * 80) / (Math.PI * 2));
+            dfa.states.forEach((state, index) => {
+                const angle = (index / stateCount) * Math.PI * 2;
+                state.x = Math.cos(angle) * initialRadius;
+                state.y = Math.sin(angle) * initialRadius;
+            });
             const states = new Map(dfa.states.map((state) => [state.id, { ...state }]));
             const subsets = new Map(steps.map((step) => [step.state, step.subset]));
             this.openAutomaton(dfa, false);
@@ -427,12 +587,15 @@ export class SandboxManager {
             const totalPhases = states.size + steps.length * 2;
             const phaseDuration = Math.min(280, 6000 / totalPhases);
             let completedPhases = 0;
-            let layoutTemperature = 24;
+            let layoutTemperature = 3;
+            let lastLayoutAt = 0;
             const constructionProgress = (value: number) => (value * 0.9) / totalPhases;
             const updateLayout = () => {
-                if (dfa.states.length > 1) {
+                const now = performance.now();
+                if (dfa.states.length > 1 && now - lastLayoutAt >= 33) {
+                    lastLayoutAt = now;
                     layoutStep(dfa, layoutTemperature);
-                    layoutTemperature = Math.max(1, layoutTemperature - 0.04);
+                    layoutTemperature = Math.max(1, layoutTemperature - 0.02);
                 }
                 this.canvas.render();
             };
@@ -447,7 +610,6 @@ export class SandboxManager {
                 dfa.states.push({ ...state });
                 if (dfa.start === null) dfa.start = id;
                 added.add(id);
-                layoutTemperature = Math.max(layoutTemperature, 18);
 
                 this.canvas.active = new Set([id]);
                 this.canvas.activeColor = ACTIVE_CSS_COLOR;
@@ -473,7 +635,6 @@ export class SandboxManager {
 
                     await ensureState(transition.target);
                     addTransition(dfa, step.state, transition.target, transition.symbol);
-                    layoutTemperature = Math.max(layoutTemperature, 16);
                     edges.add(`${step.state}\u0000${transition.target}`);
                 }
 
@@ -498,16 +659,16 @@ export class SandboxManager {
             this.canvas.active = new Set();
             this.canvas.anim = null;
             this.canvas.render();
-            levelLayout(dfa);
-            this.canvas.fit();
+            this.organizeNow();
             this.changed();
-            progress.update("Conversion complete.", 1);
+            if (clearHistoryOnComplete) HistoryManager.clearCurrent();
+            progress.update(progressText.complete, 1);
         } catch (error) {
             const index = this.tabs.findIndex((tab) => tab.id === dfa.id);
             if (index >= 0) this.tabs.splice(index, 1);
             if (this.tabs.some((tab) => tab.id === sourceId)) this.selectTab(sourceId);
             const message = error instanceof Error ? error.message : String(error);
-            this.setHint(`DFA conversion animation failed: ${message}`);
+            this.setHint(`${progressText.failure}: ${message}`);
         } finally {
             this.canvas.anim = null;
             this.canvas.active = new Set();
@@ -529,14 +690,20 @@ export class SandboxManager {
         this.openAutomaton(done, false);
     }
 
-    static minimizeCurrent() {
+    static async minimizeCurrent() {
         const a = this.current;
 
         if (!classify(a).deterministic) return this.setHint("Minimization needs a DFA. Use Convert to DFA first.");
 
-        this.openAutomaton(minimizeDfa(a), false);
-        this.organizeNow();
-        this.canvas.render();
+        const { automaton, refinementSteps, constructionSteps } = minimizeDfaWithSteps(a);
+        if (!SettingsManager.skipSteps && !(await ModalManager.showMinimizationSteps(refinementSteps))) return;
+
+        await this.#animateDfaConversion(automaton, constructionSteps, {
+            title: "Minimizing DFA",
+            preparing: "Preparing minimization…",
+            complete: "Minimization complete.",
+            failure: "DFA minimization animation failed",
+        }, true);
     }
 
     // ---------- wiring ----------

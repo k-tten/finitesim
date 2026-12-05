@@ -47,6 +47,20 @@
                 <summary>Settings ▾</summary>
                 <div class="dropdown">
                     <label class="setting-option">
+                        <input id="more-automatons" type="checkbox" />
+                        <span>
+                            <strong>More automata</strong>
+                            <small>Choose an automaton type when creating a new tab.</small>
+                        </span>
+                    </label>
+                    <label class="setting-option">
+                        <input id="skip-steps" type="checkbox" />
+                        <span>
+                            <strong>Skip steps</strong>
+                            <small>Skip walkthroughs and go straight to animation.</small>
+                        </span>
+                    </label>
+                    <label class="setting-option">
                         <input id="loops-always-upright" type="checkbox" />
                         <span>
                             <strong>Upright loops</strong>
@@ -147,7 +161,9 @@
                 <div id="result"></div>
 
                 <h2>Batch tests</h2>
-                <p class="batch-help">Enter one test string per row. Use ε for the empty string. Press Space to add a row.</p>
+                <p class="batch-help">
+                    Enter one test string per row. Use ε for the empty string. Press Space to add a row.
+                </p>
                 <div id="batch-cases" aria-label="Batch test cases"></div>
                 <div class="row">
                     <button id="batch-epsilon" type="button" title="Add an empty-string test case">ε</button>
@@ -180,6 +196,9 @@
                 <textarea id="dlg-area" rows="9" spellcheck="false" hidden></textarea>
                 <p id="dlg-err"></p>
                 <menu>
+                    <button id="dlg-epsilon" type="button" title="Insert ε at the cursor" aria-label="Insert ε" hidden>
+                        ε
+                    </button>
                     <button type="submit">OK</button>
                     <button type="button" onclick="this.closest('dialog').close('')">Cancel</button>
                 </menu>
@@ -191,6 +210,7 @@
                 <menu>
                     <button type="button" id="confirm-cancel">Cancel</button>
                     <button type="submit" id="confirm-ok" class="danger" value="ok">Delete</button>
+                    <button type="button" id="confirm-extra-cancel" hidden>Cancel</button>
                 </menu>
             </form>
         </dialog>
@@ -205,6 +225,21 @@
                 <menu>
                     <button type="button" id="dfa-steps-cancel">Cancel</button>
                     <button type="submit" id="dfa-steps-confirm" value="ok">Convert to DFA</button>
+                </menu>
+            </form>
+        </dialog>
+        <dialog id="minimization-steps-dialog" aria-labelledby="minimization-steps-title">
+            <form method="dialog">
+                <h2 id="minimization-steps-title">DFA minimization steps</h2>
+                <p>
+                    Start by separating accepting and non-accepting states. Each refinement splits states whose
+                    transitions lead to different partitions. States remaining together in the stable partition are
+                    equivalent. An incomplete DFA includes an implicit trap state during refinement.
+                </p>
+                <div id="minimization-steps"></div>
+                <menu>
+                    <button type="button" id="minimization-steps-cancel">Cancel</button>
+                    <button type="submit" id="minimization-steps-confirm" value="ok">Minimize DFA</button>
                 </menu>
             </form>
         </dialog>

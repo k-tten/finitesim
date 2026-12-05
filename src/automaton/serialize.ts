@@ -1,8 +1,8 @@
-import { Automaton, EPSILON, createAutomaton } from "./model";
+import { Automaton, AutomatonType, EPSILON, createAutomaton } from "./model";
 
 /**
  * JSON format (x/y/view are optional on import):
- * { "name": "...", "alphabet": ["0","1"], "start": "s0",
+ * { "name": "...", "type": "finite", "alphabet": ["0","1"], "start": "s0",
  *   "states": [{ "id": "s0", "accepting": false, "x": 0, "y": 0 }],
  *   "transitions": [{ "from": "s0", "to": "s1", "symbol": "0" }] }
  * An empty symbol (or "ε") is an epsilon transition.
@@ -11,6 +11,7 @@ export function exportJson(a: Automaton, indent: number | null = 2): string {
     return JSON.stringify(
         {
             name: a.name,
+            type: a.type,
             alphabet: a.alphabet,
             start: a.start,
             states: a.states.map((s) => ({
@@ -43,7 +44,7 @@ const fromBase64Url = (text: string) =>
     Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
 /**
- * Compact payload: [alphabet, startIndex, stateCount, acceptingIndexes, [from, to, symbolIndex, ...]]
+ * Compact payload: [alphabet, startIndex, stateCount, acceptingIndexes, [from, to, symbolIndex, ...], type]
  * (symbolIndex -1 is ε; positions are omitted and recomputed by Organize on load), serialized as JSON, deflated and base64url-encoded.
  */
 function compactPayload(a: Automaton): string {
@@ -54,12 +55,21 @@ function compactPayload(a: Automaton): string {
         a.states.length,
         a.states.flatMap((s, i) => (s.accepting ? [i] : [])),
         a.transitions.flatMap((t) => [idx.get(t.from)!, idx.get(t.to)!, a.alphabet.indexOf(t.symbol)]),
+        a.type,
     ]);
 }
 
 function expandCompact(text: string): string {
-    const [alphabet, start, n, accepting, trans] = JSON.parse(text) as [string[], number, number, number[], number[]];
+    const [alphabet, start, n, accepting, trans, type] = JSON.parse(text) as [
+        string[],
+        number,
+        number,
+        number[],
+        number[],
+        AutomatonType?,
+    ];
     return JSON.stringify({
+        type: type ?? "finite",
         alphabet,
         start: start >= 0 ? `s${start}` : undefined,
         states: Array.from({ length: n }, (_, i) => ({
@@ -112,6 +122,11 @@ export function importJson(text: string): Imported {
     }
     if (!isObj(data)) throw new Error("Expected a JSON object.");
 
+    const type = data.type ?? "finite";
+    if (type !== "finite" && type !== "pushdown") {
+        throw new Error('"type" must be "finite" or "pushdown".');
+    }
+
     const alphabet = data.alphabet;
     if (!Array.isArray(alphabet) || alphabet.length === 0) throw new Error('"alphabet" must be a non-empty array.');
     const symbols: string[] = [];
@@ -124,7 +139,10 @@ export function importJson(text: string): Imported {
     if (!Array.isArray(data.states)) throw new Error('"states" must be an array.');
     if (data.states.length > 200) throw new Error("Too many states (max 200).");
     const rename = new Map<string, string>();
-    const a = createAutomaton(typeof data.name === "string" && data.name.trim() ? data.name.trim() : "Imported");
+    const a = createAutomaton(
+        typeof data.name === "string" && data.name.trim() ? data.name.trim() : "Imported",
+        type,
+    );
     a.alphabet = symbols;
     let needsLayout = false;
     data.states.forEach((raw, i) => {

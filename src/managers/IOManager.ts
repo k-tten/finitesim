@@ -31,7 +31,13 @@ export class IOManager {
     }
 
     /** Asks for text, validating with the converter so errors show inline in the dialog. */
-    static async #buildFrom(message: string, convert: (text: string) => Automaton, multiline: boolean) {
+    static async #buildFrom(
+        message: string,
+        convert: (text: string) => Automaton,
+        multiline: boolean,
+        open: (automaton: Automaton) => void | Promise<void> = (automaton) =>
+            SandboxManager.openAutomaton(automaton, true),
+    ) {
         const text = await ModalManager.askText(
             message,
             "",
@@ -49,7 +55,7 @@ export class IOManager {
 
         if (text === null) return;
 
-        SandboxManager.openAutomaton(convert(text), true);
+        await open(convert(text));
     }
 
     static async #importFile(e: Event) {
@@ -254,6 +260,7 @@ export class IOManager {
                 "Regex (symbols are any characters; supports | * + ? ( ) [a-z] . {n,m} ε ∅ and \\ to escape)",
                 fromRegex,
                 false,
+                (automaton) => SandboxManager.animateRegexConstruction(automaton),
             ),
         );
 

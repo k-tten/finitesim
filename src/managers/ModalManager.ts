@@ -1,4 +1,4 @@
-import type { DfaConstructionStep } from "../automaton/model";
+import { EPSILON, type DfaConstructionStep, type DfaMinimizationStep } from "../automaton/model";
 
 export class ModalManager {
     static get dialog() {
@@ -12,20 +12,28 @@ export class ModalManager {
         validate?: (value: string) => string | null,
         multiline = false,
     ): Promise<string | null> {
-        const input = () => document.getElementById(multiline ? "dlg-area" : "dlg-input") as HTMLInputElement;
+        const input = () =>
+            document.getElementById(multiline ? "dlg-area" : "dlg-input") as HTMLInputElement | HTMLTextAreaElement;
 
         return new Promise((resolve) => {
             const dialog = this.dialog;
             const form = dialog.querySelector("form") as HTMLFormElement;
             const error = document.getElementById("dlg-err") as HTMLElement;
+            const epsilon = document.getElementById("dlg-epsilon") as HTMLButtonElement;
+            const area = document.getElementById("dlg-area") as HTMLTextAreaElement;
 
             (document.getElementById("dlg-msg") as HTMLElement).textContent = message;
             (document.getElementById("dlg-input") as HTMLElement).hidden = multiline;
-            (document.getElementById("dlg-area") as HTMLElement).hidden = !multiline;
+            area.hidden = !multiline;
+            epsilon.hidden = !multiline;
 
             error.textContent = "";
 
             input().value = initial;
+            epsilon.onclick = () => {
+                area.setRangeText(EPSILON, area.selectionStart, area.selectionEnd, "end");
+                area.focus();
+            };
 
             dialog.returnValue = "";
 
@@ -69,17 +77,35 @@ export class ModalManager {
         return this.#askConfirm(message, yesLabel, noLabel, false);
     }
 
-    static #askConfirm(message: string, yesLabel: string, noLabel: string, danger: boolean): Promise<boolean | null> {
+    static chooseWithCancel(
+        message: string,
+        yesLabel: string,
+        noLabel: string,
+        cancelLabel = "Cancel",
+    ): Promise<boolean | null> {
+        return this.#askConfirm(message, yesLabel, noLabel, false, cancelLabel);
+    }
+
+    static #askConfirm(
+        message: string,
+        yesLabel: string,
+        noLabel: string,
+        danger: boolean,
+        extraCancelLabel?: string,
+    ): Promise<boolean | null> {
         return new Promise((resolve) => {
             const dialog = document.getElementById("confirm-dlg") as HTMLDialogElement;
             const ok = document.getElementById("confirm-ok") as HTMLButtonElement;
             const cancel = document.getElementById("confirm-cancel") as HTMLButtonElement;
+            const extraCancel = document.getElementById("confirm-extra-cancel") as HTMLButtonElement;
             const form = dialog.querySelector("form") as HTMLFormElement;
 
             (document.getElementById("confirm-msg") as HTMLElement).textContent = message;
             ok.textContent = yesLabel;
             ok.classList.toggle("danger", danger);
             cancel.textContent = noLabel;
+            extraCancel.hidden = extraCancelLabel === undefined;
+            if (extraCancelLabel !== undefined) extraCancel.textContent = extraCancelLabel;
 
             dialog.returnValue = "";
 
@@ -93,14 +119,20 @@ export class ModalManager {
                 answer = false;
                 dialog.close("");
             };
+            const onExtraCancel = () => {
+                answer = null;
+                dialog.close("");
+            };
             const onClose = () => {
                 form.removeEventListener("submit", onSubmit);
                 cancel.removeEventListener("click", onCancel);
+                extraCancel.removeEventListener("click", onExtraCancel);
                 resolve(answer);
             };
 
             form.addEventListener("submit", onSubmit);
             cancel.addEventListener("click", onCancel);
+            if (extraCancelLabel !== undefined) extraCancel.addEventListener("click", onExtraCancel);
             dialog.addEventListener("close", onClose, { once: true });
 
             dialog.showModal();
@@ -164,12 +196,62 @@ export class ModalManager {
         });
     }
 
-    static startDfaConversionProgress() {
+    static showMinimizationSteps(steps: DfaMinimizationStep[]): Promise<boolean> {
+        return new Promise((resolve) => {
+            const dialog = document.getElementById("minimization-steps-dialog") as HTMLDialogElement;
+            const form = dialog.querySelector("form") as HTMLFormElement;
+            const list = document.getElementById("minimization-steps") as HTMLElement;
+            const cancel = document.getElementById("minimization-steps-cancel") as HTMLButtonElement;
+            const confirm = document.getElementById("minimization-steps-confirm") as HTMLButtonElement;
+
+            list.replaceChildren();
+
+            for (const step of steps) {
+                const section = document.createElement("section");
+                const heading = document.createElement("h3");
+                heading.textContent = step.label;
+                section.appendChild(heading);
+
+                const partitions = document.createElement("ul");
+                step.partitions.forEach((partition, index) => {
+                    const item = document.createElement("li");
+                    item.textContent = `P${index + 1} = {${partition.join(", ")}}`;
+                    partitions.appendChild(item);
+                });
+                section.appendChild(partitions);
+                list.appendChild(section);
+            }
+
+            dialog.returnValue = "";
+            const onSubmit = (event: Event) => {
+                event.preventDefault();
+                dialog.close("ok");
+            };
+            const onCancel = () => dialog.close("");
+            const onClose = () => {
+                form.removeEventListener("submit", onSubmit);
+                cancel.removeEventListener("click", onCancel);
+                resolve(dialog.returnValue === "ok");
+            };
+
+            form.addEventListener("submit", onSubmit);
+            cancel.addEventListener("click", onCancel);
+            dialog.addEventListener("close", onClose, { once: true });
+            dialog.showModal();
+            confirm.focus();
+        });
+    }
+
+    static startProgress(titleText: string, initialStatus: string) {
         const dialog = document.getElementById("dfa-conversion-dialog") as HTMLDialogElement;
+        const title = document.getElementById("dfa-conversion-title") as HTMLElement;
         const status = document.getElementById("dfa-conversion-status") as HTMLElement;
         const progress = document.getElementById("dfa-conversion-progress") as HTMLProgressElement;
         const preventCancel = (event: Event) => event.preventDefault();
 
+        title.textContent = titleText;
+        status.textContent = initialStatus;
+        progress.value = 0;
         dialog.addEventListener("cancel", preventCancel);
         dialog.showModal();
         status.focus();

@@ -48,6 +48,15 @@ export class HistoryManager {
         this.refresh();
     }
 
+    static clearCurrent() {
+        const automaton = SandboxManager.current;
+        this.#histories.set(automaton.id, {
+            stack: [this.#snapshot(automaton)],
+            index: 0,
+        });
+        this.refresh();
+    }
+
     static refresh() {
         const history = this.#history;
 

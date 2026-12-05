@@ -1,7 +1,8 @@
-import { createAutomaton } from "../automaton/model";
+import { createAutomaton, type AutomatonType } from "../automaton/model";
 import { $ } from "../dom";
 import { ModalManager } from "./ModalManager";
 import { SandboxManager } from "./SandboxManager";
+import { SettingsManager } from "./SettingsManager";
 
 export class TabsManager {
     static #draggedTabId: string | null = null;
@@ -132,8 +133,18 @@ export class TabsManager {
         add.textContent = "+";
         add.title = "New automaton";
 
-        add.addEventListener("click", () => {
-            const a = createAutomaton(`Automaton ${SandboxManager.tabs.length + 1}`);
+        add.addEventListener("click", async () => {
+            let type: AutomatonType = "finite";
+            if (SettingsManager.moreAutomatons) {
+                const choice = await ModalManager.chooseWithCancel(
+                    "Choose the type of automaton to create.",
+                    "Finite",
+                    "Pushdown",
+                );
+                if (choice === null) return;
+                type = choice ? "finite" : "pushdown";
+            }
+            const a = createAutomaton(`Automaton ${SandboxManager.tabs.length + 1}`, type);
 
             SandboxManager.tabs.push(a);
 

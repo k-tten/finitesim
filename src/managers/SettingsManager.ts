@@ -3,6 +3,8 @@ import { $ } from "../dom";
 import type { FsmCanvas } from "../canvas/FsmCanvas";
 
 export interface SettingsData {
+    moreAutomatons?: boolean;
+    skipSteps?: boolean;
     loopsAlwaysUpright?: boolean;
     highlightDeadStates?: boolean;
     highlightMissingTransitions?: boolean;
@@ -11,6 +13,8 @@ export interface SettingsData {
 }
 
 export class SettingsManager {
+    static moreAutomatons = false;
+    static skipSteps = false;
     static loopsAlwaysUpright = false;
     static highlightDeadStates = false;
     static highlightMissingTransitions = false;
@@ -18,6 +22,8 @@ export class SettingsManager {
     static saveAsSvg = false;
 
     static setup(canvas: FsmCanvas, saved: SettingsData | undefined, onChange: () => void): void {
+        this.moreAutomatons = saved?.moreAutomatons ?? false;
+        this.skipSteps = saved?.skipSteps ?? false;
         this.loopsAlwaysUpright = saved?.loopsAlwaysUpright ?? false;
         this.highlightDeadStates = saved?.highlightDeadStates ?? false;
         this.highlightMissingTransitions = saved?.highlightMissingTransitions ?? false;
@@ -31,6 +37,20 @@ export class SettingsManager {
         const menu = $("settings-menu") as HTMLDetailsElement;
         document.addEventListener("pointerdown", (event) => {
             if (!menu.contains(event.target as Node)) menu.open = false;
+        });
+
+        const moreAutomatons = $("more-automatons") as HTMLInputElement;
+        moreAutomatons.checked = this.moreAutomatons;
+        moreAutomatons.addEventListener("change", () => {
+            this.moreAutomatons = moreAutomatons.checked;
+            onChange();
+        });
+
+        const skipSteps = $("skip-steps") as HTMLInputElement;
+        skipSteps.checked = this.skipSteps;
+        skipSteps.addEventListener("change", () => {
+            this.skipSteps = skipSteps.checked;
+            onChange();
         });
 
         const option = $("loops-always-upright") as HTMLInputElement;
@@ -79,6 +99,8 @@ export class SettingsManager {
 
     static save(): SettingsData {
         return {
+            moreAutomatons: this.moreAutomatons,
+            skipSteps: this.skipSteps,
             loopsAlwaysUpright: this.loopsAlwaysUpright,
             highlightDeadStates: this.highlightDeadStates,
             highlightMissingTransitions: this.highlightMissingTransitions,

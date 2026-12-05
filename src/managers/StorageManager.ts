@@ -20,6 +20,10 @@ export class StorageManager {
             const data = JSON.parse(raw) as Saved;
 
             if (!Array.isArray(data.tabs) || data.tabs.length === 0) return null;
+            data.tabs = data.tabs.map((tab) => ({
+                ...tab,
+                type: tab.type === "pushdown" ? "pushdown" : "finite",
+            }));
 
             return data;
         } catch {

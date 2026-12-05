@@ -18,9 +18,12 @@ export interface View {
     zoom: number;
 }
 
+export type AutomatonType = "finite" | "pushdown";
+
 export interface Automaton {
     id: string;
     name: string;
+    type: AutomatonType;
     alphabet: string[];
     states: State[];
     transitions: Transition[];
@@ -30,10 +33,11 @@ export interface Automaton {
 
 export const EPSILON = "ε";
 
-export function createAutomaton(name: string): Automaton {
+export function createAutomaton(name: string, type: AutomatonType = "finite"): Automaton {
     return {
         id: Math.random().toString(36).slice(2, 10),
         name,
+        type,
         alphabet: ["0", "1"],
         states: [],
         transitions: [],
@@ -202,15 +206,33 @@ export function makeComplete(a: Automaton): Automaton | null {
     return out;
 }
 
+export interface DfaMinimizationStep {
+    label: string;
+    partitions: string[][];
+    stable: boolean;
+}
+
+export interface DfaMinimizationResult {
+    automaton: Automaton;
+    refinementSteps: DfaMinimizationStep[];
+    constructionSteps: DfaConstructionStep[];
+}
+
 /**
  * Moore partition refinement on the reachable part of a DFA. The trap class is dropped again when the input had
  * no explicit trap handling (i.e. was incomplete), so the result is complete exactly when the input was.
  */
-export function minimizeDfa(a: Automaton): Automaton {
+function minimizeDfaInternal(a: Automaton, includeSteps: boolean): DfaMinimizationResult {
     const out = clone(a, `${a.name} (min)`);
     out.states = [];
     out.transitions = [];
-    if (!a.start) return out;
+    if (!a.start) {
+        return {
+            automaton: out,
+            refinementSteps: includeSteps ? [{ label: "No start state", partitions: [], stable: true }] : [],
+            constructionSteps: [],
+        };
+    }
 
     const next = new Map<string, string>();
     for (const t of a.transitions) next.set(`${t.from}\u0000${t.symbol}`, t.to);
@@ -227,8 +249,25 @@ export function minimizeDfa(a: Automaton): Automaton {
 
     const acc = new Set(a.states.filter((s) => s.accepting).map((s) => s.id));
     const all = incomplete ? [...reach, DEAD] : reach;
+    const snapshot = (partitions: Map<string, number>) => {
+        const groups = new Map<number, string[]>();
+        for (const q of all) {
+            const group = partitions.get(q)!;
+            if (!groups.has(group)) groups.set(group, []);
+            groups.get(group)!.push(q === DEAD ? "∅ (implicit trap)" : q);
+        }
+        return [...groups.values()];
+    };
     let group = new Map(all.map((q) => [q, acc.has(q) ? 1 : 0]));
     let count = new Set(group.values()).size;
+    const refinementSteps: DfaMinimizationStep[] = [];
+    if (includeSteps)
+        refinementSteps.push({
+            label: "Initial partition: accepting and non-accepting states",
+            partitions: snapshot(group),
+            stable: false,
+        });
+    let round = 0;
     for (;;) {
         const sigs = new Map<string, number>();
         const nextGroup = new Map<string, number>();
@@ -237,8 +276,16 @@ export function minimizeDfa(a: Automaton): Automaton {
             if (!sigs.has(sig)) sigs.set(sig, sigs.size);
             nextGroup.set(q, sigs.get(sig)!);
         }
+        const stable = sigs.size === count;
         group = nextGroup;
-        if (sigs.size === count) break;
+        round++;
+        if (includeSteps)
+            refinementSteps.push({
+                label: `Refinement ${round}${stable ? " (stable)" : ""}`,
+                partitions: snapshot(group),
+                stable,
+            });
+        if (stable) break;
         count = sigs.size;
     }
 
@@ -255,21 +302,50 @@ export function minimizeDfa(a: Automaton): Automaton {
             if (!dropped(g) && !order.includes(g)) order.push(g);
         }
     const id = (g: number) => `s${order.indexOf(g)}`;
+    const members = (g: number) => reach.filter((q) => group.get(q) === g);
+    const constructionSteps: DfaConstructionStep[] = [];
     for (const g of order) {
-        const members = reach.filter((q) => group.get(q) === g).map((q) => a.states.find((s) => s.id === q)!);
+        const states = members(g).map((q) => a.states.find((s) => s.id === q)!);
         out.states.push({
             id: id(g),
             accepting: acc.has(rep.get(g)!),
-            x: members.reduce((n, m) => n + m.x, 0) / members.length,
-            y: members.reduce((n, m) => n + m.y, 0) / members.length,
+            x: states.reduce((n, s) => n + s.x, 0) / states.length,
+            y: states.reduce((n, s) => n + s.y, 0) / states.length,
         });
+        const transitions: DfaConstructionStep["transitions"] = [];
         for (const c of a.alphabet) {
             const to = group.get(step(rep.get(g)!, c))!;
-            if (!dropped(to)) out.transitions.push({ from: id(g), to: id(to), symbol: c });
+            if (dropped(to)) {
+                transitions.push({ symbol: c, target: null, subset: [] });
+                continue;
+            }
+            const target = id(to);
+            const subset = members(to);
+            out.transitions.push({ from: id(g), to: target, symbol: c });
+            transitions.push({ symbol: c, target, subset });
         }
+        if (includeSteps)
+            constructionSteps.push({
+                state: id(g),
+                subset: members(g),
+                accepting: acc.has(rep.get(g)!),
+                transitions,
+            });
     }
     out.start = "s0";
-    return out;
+    return { automaton: out, refinementSteps, constructionSteps };
+}
+
+export function minimizeDfaWithSteps(a: Automaton): DfaMinimizationResult {
+    return minimizeDfaInternal(a, true);
+}
+
+export function minimizeDfa(a: Automaton): Automaton {
+    return minimizeDfaInternal(a, false).automaton;
+}
+
+export function isMinimizedDfa(a: Automaton): boolean {
+    return minimizeDfaInternal(a, false).automaton.states.length === a.states.length;
 }
 
 /** Transition keys ("from\0to") traversed when reading `symbol` from `prev`, and the ε-edges used afterwards. */
