@@ -1,18 +1,25 @@
-import { Automaton, AutomatonType, EPSILON, createAutomaton } from "./model";
+import { Automaton, AutomatonType, EPSILON, createAutomaton, ensurePda } from "./model";
 
 /**
- * JSON format (x/y/view are optional on import):
+ * Finite automaton JSON format (x/y/view are optional on import):
  * { "name": "...", "type": "finite", "alphabet": ["0","1"], "start": "s0",
  *   "states": [{ "id": "s0", "accepting": false, "x": 0, "y": 0 }],
  *   "transitions": [{ "from": "s0", "to": "s1", "symbol": "0" }] }
  * An empty symbol (or "ε") is an epsilon transition.
  */
 export function exportJson(a: Automaton, indent: number | null = 2): string {
+    const pda = a.type === "pushdown" ? ensurePda(a) : null;
     return JSON.stringify(
         {
             name: a.name,
             type: a.type,
-            alphabet: a.alphabet,
+            ...(pda
+                ? {
+                      inputAlphabet: pda.inputAlphabet,
+                      stackAlphabet: pda.stackAlphabet,
+                      initialStackSymbol: pda.initialStackSymbol,
+                  }
+                : { alphabet: a.alphabet }),
             start: a.start,
             states: a.states.map((s) => ({
                 id: s.id,
@@ -20,7 +27,15 @@ export function exportJson(a: Automaton, indent: number | null = 2): string {
                 x: Math.round(s.x),
                 y: Math.round(s.y),
             })),
-            transitions: a.transitions.map((t) => ({ from: t.from, to: t.to, symbol: t.symbol })),
+            transitions: pda
+                ? pda.transitions.map((t) => ({
+                      from: t.from,
+                      to: t.to,
+                      inputSymbol: t.inputSymbol || EPSILON,
+                      popSymbol: t.popSymbol || EPSILON,
+                      pushString: t.pushString,
+                  }))
+                : a.transitions.map((t) => ({ from: t.from, to: t.to, symbol: t.symbol })),
         },
         null,
         indent ?? undefined,
@@ -86,11 +101,15 @@ function expandCompact(text: string): string {
 
 /** Builds a link to `base` carrying the automaton (compressed) and its name in query parameters. */
 export async function shareUrl(a: Automaton, base: string): Promise<string> {
-    const packed = await pipe(new TextEncoder().encode(compactPayload(a)), new CompressionStream("deflate-raw"));
     const url = new URL(base);
     url.hash = "";
     url.search = "";
-    url.searchParams.set(SHARE_PARAM, COMPACT_PREFIX + toBase64Url(packed));
+    if (a.type === "pushdown") {
+        url.searchParams.set(SHARE_PARAM, toBase64Url(new TextEncoder().encode(exportJson(a, null))));
+    } else {
+        const packed = await pipe(new TextEncoder().encode(compactPayload(a)), new CompressionStream("deflate-raw"));
+        url.searchParams.set(SHARE_PARAM, COMPACT_PREFIX + toBase64Url(packed));
+    }
     url.searchParams.set("name", a.name);
     return url.toString();
 }
@@ -127,8 +146,9 @@ export function importJson(text: string): Imported {
         throw new Error('"type" must be "finite" or "pushdown".');
     }
 
-    const alphabet = data.alphabet;
-    if (!Array.isArray(alphabet) || alphabet.length === 0) throw new Error('"alphabet" must be a non-empty array.');
+    const alphabet = type === "pushdown" ? (data.inputAlphabet ?? data.alphabet) : data.alphabet;
+    if (!Array.isArray(alphabet) || alphabet.length === 0)
+        throw new Error(`"${type === "pushdown" ? "inputAlphabet" : "alphabet"}" must be a non-empty array.`);
     const symbols: string[] = [];
     for (const s of alphabet) {
         if (typeof s !== "string" || Array.from(s).length !== 1 || s === EPSILON)
@@ -144,6 +164,36 @@ export function importJson(text: string): Imported {
         type,
     );
     a.alphabet = symbols;
+    if (type === "pushdown") {
+        const stackAlphabet = data.stackAlphabet ?? ["Z"];
+        if (!Array.isArray(stackAlphabet) || stackAlphabet.length === 0)
+            throw new Error('"stackAlphabet" must be a non-empty array.');
+        const stackSymbols: string[] = [];
+        for (const symbol of stackAlphabet) {
+            if (typeof symbol !== "string" || Array.from(symbol).length !== 1 || symbol === EPSILON)
+                throw new Error(`Stack alphabet symbols must be single characters (got ${JSON.stringify(symbol)}).`);
+            if (!stackSymbols.includes(symbol)) stackSymbols.push(symbol);
+        }
+        const isLegacyPda =
+            data.inputAlphabet === undefined && data.stackAlphabet === undefined && data.initialStackSymbol === undefined;
+        const initialStackSymbol =
+            data.initialStackSymbol === undefined || data.initialStackSymbol === null || data.initialStackSymbol === ""
+                ? isLegacyPda
+                    ? (stackSymbols[0] ?? null)
+                    : null
+                : data.initialStackSymbol;
+        if (
+            initialStackSymbol !== null &&
+            (typeof initialStackSymbol !== "string" || !stackSymbols.includes(initialStackSymbol))
+        )
+            throw new Error('"initialStackSymbol" must be empty or in the stack alphabet.');
+        a.pda = {
+            inputAlphabet: [...symbols],
+            stackAlphabet: stackSymbols,
+            initialStackSymbol,
+            transitions: [],
+        };
+    }
     let needsLayout = false;
     data.states.forEach((raw, i) => {
         if (!isObj(raw) || typeof raw.id !== "string") throw new Error(`State #${i} needs a string "id".`);
@@ -179,6 +229,44 @@ export function importJson(text: string): Imported {
         const from = typeof raw.from === "string" ? rename.get(raw.from) : undefined;
         const to = typeof raw.to === "string" ? rename.get(raw.to) : undefined;
         if (!from || !to) throw new Error(`Transition #${i} refers to an unknown state.`);
+        if (type === "pushdown") {
+            const pda = ensurePda(a);
+            const isLegacy = raw.inputSymbol === undefined;
+            const rawInput = isLegacy ? raw.symbol : raw.inputSymbol;
+            const inputSymbol =
+                rawInput === undefined || rawInput === null || rawInput === EPSILON ? "" : rawInput;
+            if (typeof inputSymbol !== "string" || (inputSymbol !== "" && !pda.inputAlphabet.includes(inputSymbol)))
+                throw new Error(`Transition #${i} uses input symbol ${JSON.stringify(rawInput)} outside the input alphabet.`);
+            const legacyStackSymbol = pda.initialStackSymbol ?? pda.stackAlphabet[0] ?? "";
+            const rawPop = isLegacy ? legacyStackSymbol : raw.popSymbol;
+            const popSymbol = rawPop === EPSILON ? "" : rawPop;
+            const rawPush = isLegacy ? legacyStackSymbol : raw.pushString;
+            const pushString = rawPush === EPSILON ? "" : rawPush;
+            if (
+                typeof popSymbol !== "string" ||
+                (popSymbol !== "" && !pda.stackAlphabet.includes(popSymbol))
+            )
+                throw new Error(`Transition #${i} uses stack symbol ${JSON.stringify(popSymbol)} outside the stack alphabet.`);
+            if (
+                typeof pushString !== "string" ||
+                Array.from(pushString).some((symbol) => !pda.stackAlphabet.includes(symbol))
+            ) {
+                throw new Error(`Transition #${i} pushes symbols outside the stack alphabet.`);
+            }
+            if (
+                !pda.transitions.some(
+                    (transition) =>
+                        transition.from === from &&
+                        transition.to === to &&
+                        transition.inputSymbol === inputSymbol &&
+                        transition.popSymbol === popSymbol &&
+                        transition.pushString === pushString,
+                )
+            ) {
+                pda.transitions.push({ from, to, inputSymbol, popSymbol, pushString });
+            }
+            return;
+        }
         const sym = raw.symbol === undefined || raw.symbol === null || raw.symbol === EPSILON ? "" : raw.symbol;
         if (typeof sym !== "string" || (sym !== "" && !symbols.includes(sym)))
             throw new Error(`Transition #${i} uses symbol ${JSON.stringify(raw.symbol)} outside the alphabet.`);

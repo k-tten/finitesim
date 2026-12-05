@@ -25,7 +25,17 @@
     <body>
         <header id="tabs"></header>
         <div id="toolbar">
-            <label>Alphabet <input id="alphabet" size="12" spellcheck="false" /></label>
+            <label id="alphabet-field">Alphabet <input id="alphabet" size="12" spellcheck="false" /></label>
+            <label id="pda-input-alphabet-field" hidden>
+                Input alphabet <input id="pda-input-alphabet" size="12" spellcheck="false" />
+            </label>
+            <label id="pda-stack-alphabet-field" hidden>
+                Stack alphabet <input id="pda-stack-alphabet" size="10" spellcheck="false" />
+            </label>
+            <label id="pda-initial-stack-field" hidden>
+                Initial stack symbol (optional)
+                <input id="pda-initial-stack" size="2" maxlength="1" spellcheck="false" />
+            </label>
             <span id="badge"></span>
             <span id="badge2" hidden></span>
             <span class="spacer"></span>
@@ -120,15 +130,21 @@
                     <h2>Transition table</h2>
                     <button id="table-add-state" type="button">Add state</button>
                 </div>
-                <p>
+                <p id="table-paste-status" role="status" aria-live="polite"></p>
+                <p id="transition-table-help">
                     Enter target state IDs separated by commas. With no states, paste a full table to create one state
                     per row (`s0`, `s1`, …). Otherwise, paste tab-separated cells at the matching state and symbol; a
                     state label on one line followed by its transitions is grouped automatically. In a sequential first
                     column, append * to a state label to mark it accepting. An extra last column maps to ε, and empty
                     cells remove transitions.
                 </p>
+                <p id="pda-transition-help" hidden>
+                    Each transition reads an input symbol, optionally pops a stack symbol, then pushes a string. ε means
+                    no input, no pop, or no push. For example: <code>a, X → YZ</code>.
+                </p>
                 <p id="table-paste-status" role="status" aria-live="polite"></p>
                 <div id="transition-table-container"></div>
+                <div id="pda-transition-editor" hidden></div>
             </section>
             <aside id="side">
                 <h2>Test</h2>

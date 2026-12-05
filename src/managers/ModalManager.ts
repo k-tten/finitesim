@@ -11,6 +11,7 @@ export class ModalManager {
         initial = "",
         validate?: (value: string) => string | null,
         multiline = false,
+        showEpsilon = multiline,
     ): Promise<string | null> {
         const input = () =>
             document.getElementById(multiline ? "dlg-area" : "dlg-input") as HTMLInputElement | HTMLTextAreaElement;
@@ -25,14 +26,17 @@ export class ModalManager {
             (document.getElementById("dlg-msg") as HTMLElement).textContent = message;
             (document.getElementById("dlg-input") as HTMLElement).hidden = multiline;
             area.hidden = !multiline;
-            epsilon.hidden = !multiline;
+            epsilon.hidden = !showEpsilon;
 
             error.textContent = "";
 
             input().value = initial;
             epsilon.onclick = () => {
-                area.setRangeText(EPSILON, area.selectionStart, area.selectionEnd, "end");
-                area.focus();
+                const target = input();
+                const start = target.selectionStart ?? target.value.length;
+                const end = target.selectionEnd ?? start;
+                target.setRangeText(EPSILON, start, end, "end");
+                target.focus();
             };
 
             dialog.returnValue = "";

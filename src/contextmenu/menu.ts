@@ -46,7 +46,13 @@ export const menu = (x: number, y: number, hit: Hit, world: { x: number; y: numb
             {
                 label: "Delete transition(s)",
                 action: () => {
-                    a.transitions = a.transitions.filter((t) => !(t.from === hit.from && t.to === hit.to));
+                    if (a.type === "pushdown" && a.pda) {
+                        a.pda.transitions = a.pda.transitions.filter(
+                            (transition) => !(transition.from === hit.from && transition.to === hit.to),
+                        );
+                    } else {
+                        a.transitions = a.transitions.filter((t) => !(t.from === hit.from && t.to === hit.to));
+                    }
 
                     SandboxManager.changed();
                 },
@@ -62,13 +68,13 @@ export const menu = (x: number, y: number, hit: Hit, world: { x: number; y: numb
                     SandboxManager.changed();
                 },
             },
-            ...(a.states.length && !classify(a).deterministic
+            ...(a.type !== "pushdown" && a.states.length && !classify(a).deterministic
                 ? [{ label: "Convert to DFA", action: () => SandboxManager.convertToDfa() }]
                 : []),
-            ...(a.states.length && !completeness(a).complete
+            ...(a.type !== "pushdown" && a.states.length && !completeness(a).complete
                 ? [{ label: "Make complete", action: () => SandboxManager.completeCurrent() }]
                 : []),
-            ...(a.states.length && classify(a).deterministic
+            ...(a.type !== "pushdown" && a.states.length && classify(a).deterministic
                 ? [{ label: "Minimize DFA", action: () => SandboxManager.minimizeCurrent() }]
                 : []),
             { label: "Organize layout", action: () => SandboxManager.organize() },

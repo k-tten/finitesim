@@ -7,6 +7,7 @@ export interface Edge {
     from: string;
     to: string;
     symbols: string[];
+    labels: string[];
     label: string;
     p0: Point;
     c: Point;

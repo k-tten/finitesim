@@ -12,6 +12,24 @@ export interface Transition {
     symbol: string;
 }
 
+export interface PdaTransition {
+    from: string;
+    to: string;
+    /** Empty means the transition consumes no input. */
+    inputSymbol: string;
+    /** Empty means the transition does not pop a stack symbol. */
+    popSymbol: string;
+    /** Empty means the transition pushes no symbols. */
+    pushString: string;
+}
+
+export interface PdaData {
+    inputAlphabet: string[];
+    stackAlphabet: string[];
+    initialStackSymbol: string | null;
+    transitions: PdaTransition[];
+}
+
 export interface View {
     x: number;
     y: number;
@@ -29,12 +47,13 @@ export interface Automaton {
     transitions: Transition[];
     start: string | null;
     view: View;
+    pda?: PdaData;
 }
 
 export const EPSILON = "ε";
 
 export function createAutomaton(name: string, type: AutomatonType = "finite"): Automaton {
-    return {
+    const automaton: Automaton = {
         id: Math.random().toString(36).slice(2, 10),
         name,
         type,
@@ -44,6 +63,35 @@ export function createAutomaton(name: string, type: AutomatonType = "finite"): A
         start: null,
         view: { x: 0, y: 0, zoom: 1 },
     };
+    if (type === "pushdown") automaton.pda = createPdaData(automaton.alphabet);
+    return automaton;
+}
+
+export function createPdaData(inputAlphabet: string[] = ["0", "1"], initialStackSymbol: string | null = null): PdaData {
+    return {
+        inputAlphabet: [...inputAlphabet],
+        stackAlphabet: ["Z"],
+        initialStackSymbol,
+        transitions: [],
+    };
+}
+
+/** Ensures older stored pushdown automata have PDA fields while preserving their existing edges. */
+export function ensurePda(a: Automaton): PdaData {
+    if (!a.pda) {
+        const legacyInitialStackSymbol = "Z";
+        a.pda = createPdaData(a.alphabet, legacyInitialStackSymbol);
+        a.pda.transitions = a.transitions.map((transition) => ({
+            from: transition.from,
+            to: transition.to,
+            inputSymbol: transition.symbol,
+            popSymbol: legacyInitialStackSymbol,
+            pushString: legacyInitialStackSymbol,
+        }));
+        a.transitions = [];
+    }
+    a.alphabet = [...a.pda.inputAlphabet];
+    return a.pda;
 }
 
 export function parseAlphabet(text: string): string[] {
@@ -96,10 +144,15 @@ export function addState(a: Automaton, x: number, y: number): State {
 export function removeState(a: Automaton, id: string): void {
     a.states = a.states.filter((s) => s.id !== id);
     a.transitions = a.transitions.filter((t) => t.from !== id && t.to !== id);
+    if (a.pda) a.pda.transitions = a.pda.transitions.filter((t) => t.from !== id && t.to !== id);
     if (a.start === id) a.start = a.states[0]?.id ?? null;
     // States are kept in creation order, so renumber them to s0..s(n-1).
     const rename = new Map(a.states.map((s, i) => [s.id, `s${i}`]));
     for (const t of a.transitions) {
+        t.from = rename.get(t.from)!;
+        t.to = rename.get(t.to)!;
+    }
+    for (const t of a.pda?.transitions ?? []) {
         t.from = rename.get(t.from)!;
         t.to = rename.get(t.to)!;
     }
@@ -113,13 +166,71 @@ export function addTransition(a: Automaton, from: string, to: string, symbol: st
     return true;
 }
 
+export function addPdaTransition(
+    pda: PdaData,
+    from: string,
+    to: string,
+    inputSymbol: string,
+    popSymbol: string,
+    pushString: string,
+): boolean {
+    if (
+        pda.transitions.some(
+            (transition) =>
+                transition.from === from &&
+                transition.to === to &&
+                transition.inputSymbol === inputSymbol &&
+                transition.popSymbol === popSymbol &&
+                transition.pushString === pushString,
+        )
+    ) {
+        return false;
+    }
+    pda.transitions.push({ from, to, inputSymbol, popSymbol, pushString });
+    return true;
+}
+
+export function formatPdaTransition(transition: PdaTransition): string {
+    return `${transition.inputSymbol || EPSILON}, ${transition.popSymbol || EPSILON} → ${transition.pushString || EPSILON}`;
+}
+
 export interface Classification {
     deterministic: boolean;
     reasons: string[];
 }
 
+export function classifyPda(pda: PdaData): Classification {
+    const reasons: string[] = [];
+    const moves = new Map<string, Map<string, Set<string>>>();
+    for (const transition of pda.transitions) {
+        const stackTops = transition.popSymbol ? [transition.popSymbol] : ["", ...pda.stackAlphabet];
+        for (const stackTop of stackTops) {
+            const key = `${transition.from}\u0000${stackTop}`;
+            const byInput = moves.get(key) ?? new Map<string, Set<string>>();
+            const signatures = byInput.get(transition.inputSymbol) ?? new Set<string>();
+            signatures.add(`${transition.popSymbol}\u0000${transition.to}\u0000${transition.pushString}`);
+            byInput.set(transition.inputSymbol, signatures);
+            moves.set(key, byInput);
+        }
+    }
+    for (const [key, byInput] of moves) {
+        const [state, stackTop] = key.split("\u0000");
+        const stackDescription = stackTop ? `stack top '${stackTop}'` : "an empty stack";
+        for (const [input, signatures] of byInput) {
+            if (signatures.size > 1) {
+                reasons.push(`${state} with ${stackDescription} on '${input || EPSILON}' has multiple moves`);
+            }
+        }
+        if (byInput.has("") && [...byInput.keys()].some((input) => input !== "")) {
+            reasons.push(`${state} with ${stackDescription} has both an ε-move and an input-consuming move`);
+        }
+    }
+    return { deterministic: reasons.length === 0, reasons };
+}
+
 /** Nondeterministic iff there is an epsilon transition or a (state, symbol) pair with several targets. */
 export function classify(a: Automaton): Classification {
+    if (a.type === "pushdown") return classifyPda(a.pda ?? createPdaData(a.alphabet));
     const reasons: string[] = [];
     const targets = new Map<string, Set<string>>();
     for (const t of a.transitions) {

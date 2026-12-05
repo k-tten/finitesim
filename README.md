@@ -2,7 +2,7 @@
 
 # finitesim
 
-A browser app for building and simulating finite automata (DFAs and NFAs). Written in TypeScript, bundled with esbuild, no runtime dependencies.
+A browser app for building and simulating finite automata (DFAs and NFAs), with basic PDA editing. Written in TypeScript, bundled with esbuild, no runtime dependencies.
 
 ## Features
 
@@ -20,6 +20,7 @@ A browser app for building and simulating finite automata (DFAs and NFAs). Writt
     - generate random accepted strings
     - show the regular grammar and a regex for the language
 - **Transition table**: add states, edit/paste tab-separated transitions, mark accepting states with `*` in a sequential state column, and right-click state labels to toggle accepting; empty DFA cells highlight missing transitions.
+- **Pushdown automata**: set separate input and stack alphabets and optionally an initial stack symbol; edit transitions that read an input symbol, optionally pop a stack symbol, and push a string. ε is supported in all three positions. PDA edges show `input, pop → push`; the badge identifies deterministic and nondeterministic PDAs. PDA simulation is not included.
 - **Compare automata**: compare languages across tabs and step through both runs of a shortest counterexample.
 - **Transformations**: animate NFA-to-DFA subset construction with optional detailed steps, make complete (trap state), minimize DFA.
 - **Create from** a regular expression or a regular grammar (non-regular grammars are rejected with an explanation).

@@ -1,4 +1,4 @@
-import { Automaton } from "../automaton/model";
+import { Automaton, ensurePda } from "../automaton/model";
 import { SAVE_DELAY, STORAGE_KEY } from "../constants";
 import type { SettingsData } from "./SettingsManager";
 
@@ -24,6 +24,7 @@ export class StorageManager {
                 ...tab,
                 type: tab.type === "pushdown" ? "pushdown" : "finite",
             }));
+            for (const tab of data.tabs) if (tab.type === "pushdown") ensurePda(tab);
 
             return data;
         } catch {

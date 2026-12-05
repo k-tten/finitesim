@@ -1,4 +1,4 @@
-import { Automaton, EPSILON, classify, deadStates, epsilonClosure, getState } from "../automaton/model";
+import { Automaton, classify, deadStates, EPSILON, epsilonClosure, getState } from "../automaton/model";
 import { convexHull, loopGeometry, snapshotBounds, STATE_RADIUS } from "./geometry";
 import type { CanvasRenderOptions, Caption, Edge, Point, StateColor } from "./types";
 
@@ -106,6 +106,11 @@ export class SvgRenderer {
             );
             addArrow(arrowFrom, edge.p2, stroke);
 
+            if (automaton.type === "pushdown") {
+                addText(drawing, edge.label, edge.labelPos.x, edge.labelPos.y, "#b91c1c", 16);
+                continue;
+            }
+
             const commaWidth = measureContext.measureText(",").width;
             const widths = edge.symbols.map((symbol) => measureContext.measureText(symbol).width);
             const totalWidth = widths.reduce((sum, width) => sum + width, 0) + commaWidth * Math.max(0, widths.length - 1);
@@ -129,7 +134,7 @@ export class SvgRenderer {
         }
 
         const deterministic = classify(automaton).deterministic;
-        const showClosures = options.showEpsilonClosures && !deterministic;
+        const showClosures = options.showEpsilonClosures && automaton.type !== "pushdown" && !deterministic;
         if (showClosures) {
             const closures = new Map<string, typeof automaton.states>();
             for (const state of automaton.states) {
@@ -174,7 +179,8 @@ export class SvgRenderer {
             }
         }
 
-        const dead = options.highlightDeadStates ? deadStates(automaton) : new Set<string>();
+        const dead =
+            options.highlightDeadStates && automaton.type !== "pushdown" ? deadStates(automaton) : new Set<string>();
         const present = new Set(automaton.transitions.map((transition) => `${transition.from}\u0000${transition.symbol}`));
         for (const state of automaton.states) {
             const isActive = active.has(state.id);
@@ -182,10 +188,10 @@ export class SvgRenderer {
             const fill = isActive
                 ? activeFill
                 : dead.has(state.id)
-                  ? "#fce7f3"
-                  : options.highlightUntested && options.untestedStates.has(state.id)
-                    ? "#ffedd5"
-                    : "#ffffff";
+                    ? "#fce7f3"
+                    : options.highlightUntested && options.untestedStates.has(state.id)
+                        ? "#ffedd5"
+                        : "#ffffff";
             const untested = options.highlightUntested && options.untestedStates.has(state.id);
             drawing.appendChild(
                 element("circle", {
@@ -239,7 +245,7 @@ export class SvgRenderer {
                     .map((candidate) => candidate.id);
                 addText(drawing, `ε: {${members.join(", ")}}`, state.x, state.y + STATE_RADIUS + 12, "#6b21a8", 11);
             }
-            if (options.highlightMissingTransitions && deterministic) {
+            if (automaton.type !== "pushdown" && options.highlightMissingTransitions && deterministic) {
                 const missing = automaton.alphabet.filter((symbol) => !present.has(`${state.id}\u0000${symbol}`));
                 if (missing.length) {
                     addText(drawing, `Missing: ${missing.join(", ")}`, state.x, state.y - STATE_RADIUS - 12, "#9ca3af", 11);

@@ -51,8 +51,9 @@ export class CanvasRenderer {
     }
 
     #paint(ctx: CanvasRenderingContext2D, automaton: Automaton, edges: Edge[], options: CanvasRenderOptions): void {
-        const dead = options.highlightDeadStates ? deadStates(automaton) : new Set<string>();
-        const showClosures = options.showEpsilonClosures && !classify(automaton).deterministic;
+        const dead = options.highlightDeadStates && automaton.type !== "pushdown" ? deadStates(automaton) : new Set<string>();
+        const showClosures =
+            options.showEpsilonClosures && automaton.type !== "pushdown" && !classify(automaton).deterministic;
         ctx.lineWidth = 2;
         ctx.font = "16px system-ui, sans-serif";
         ctx.textAlign = "center";
@@ -244,7 +245,8 @@ export class CanvasRenderer {
     }
 
     #drawMissingTransitions(ctx: CanvasRenderingContext2D, automaton: Automaton, options: CanvasRenderOptions): void {
-        if (!options.highlightMissingTransitions || !classify(automaton).deterministic) return;
+        if (automaton.type === "pushdown" || !options.highlightMissingTransitions || !classify(automaton).deterministic)
+            return;
 
         const present = new Set(automaton.transitions.map((transition) => `${transition.from}\u0000${transition.symbol}`));
         ctx.save();
@@ -320,6 +322,11 @@ export class CanvasRenderer {
             ctx.setLineDash([]);
         }
         if (animation && animation.t > 0) this.#drawProgress(ctx, automaton, edge, animation.r, animation.t);
+        if (automaton.type === "pushdown") {
+            ctx.fillStyle = "#b91c1c";
+            ctx.fillText(edge.label, edge.labelPos.x, edge.labelPos.y);
+            return;
+        }
         const commaWidth = ctx.measureText(",").width;
         const labelWidth =
             edge.symbols.reduce((width, symbol) => width + ctx.measureText(symbol).width, 0) +

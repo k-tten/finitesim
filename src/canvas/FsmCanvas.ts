@@ -248,6 +248,13 @@ export class FsmCanvas {
             automaton.start,
             automaton.states.map((state) => [state.id, state.x, state.y]),
             automaton.transitions.map((transition) => [transition.from, transition.to, transition.symbol]),
+            automaton.pda?.transitions.map((transition) => [
+                transition.from,
+                transition.to,
+                transition.inputSymbol,
+                transition.popSymbol,
+                transition.pushString,
+            ]),
             movingStateId,
             this.loopsAlwaysUpright,
         ]);

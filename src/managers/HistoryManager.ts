@@ -27,7 +27,13 @@ export class HistoryManager {
 
     /** Snapshot of the editable content (view pan/zoom is intentionally excluded). */
     static #snapshot(a: Automaton) {
-        return JSON.stringify({ alphabet: a.alphabet, states: a.states, transitions: a.transitions, start: a.start });
+        return JSON.stringify({
+            alphabet: a.alphabet,
+            states: a.states,
+            transitions: a.transitions,
+            pda: a.pda,
+            start: a.start,
+        });
     }
 
     /** Pushes the current content as a new history entry if it differs from the latest one. */

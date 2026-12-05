@@ -1,6 +1,7 @@
 import { addState, classify, EPSILON, getState, type Automaton, type State } from "../automaton/model";
 import { $ } from "../dom";
 import { MenuManager } from "./MenuManager";
+import { PdaTransitionEditor } from "./PdaTransitionEditor";
 import { SandboxManager } from "./SandboxManager";
 
 type ParsedTargets = { targets: string[] } | { error: string };
@@ -255,6 +256,27 @@ export class TransitionTableManager {
 
     static render() {
         const automaton = SandboxManager.current;
+        const tableContainer = $("transition-table-container");
+        const pdaContainer = $("pda-transition-editor");
+        const toggle = $("table-toggle") as HTMLButtonElement;
+        const heading = $("table-panel").querySelector("h2")!;
+        if (automaton.type === "pushdown") {
+            tableContainer.hidden = true;
+            pdaContainer.hidden = false;
+            $("transition-table-help").hidden = true;
+            $("pda-transition-help").hidden = false;
+            heading.textContent = "PDA transitions";
+            toggle.textContent = "PDA transitions";
+            PdaTransitionEditor.render();
+            return;
+        }
+
+        tableContainer.hidden = false;
+        pdaContainer.hidden = true;
+        $("transition-table-help").hidden = false;
+        $("pda-transition-help").hidden = true;
+        heading.textContent = "Transition table";
+        toggle.textContent = "Transition table";
         const container = $("transition-table-container");
         container.tabIndex = automaton.states.length === 0 ? 0 : -1;
         container.setAttribute(
@@ -448,7 +470,8 @@ export class TransitionTableManager {
             toggle.setAttribute("aria-expanded", String(!panel.hidden));
             if (!panel.hidden) {
                 this.render();
-                if (SandboxManager.current.states.length === 0) $("transition-table-container").focus();
+                if (SandboxManager.current.states.length === 0 && SandboxManager.current.type !== "pushdown")
+                    $("transition-table-container").focus();
             }
             else this.#clearActiveTransition();
         });
@@ -484,5 +507,6 @@ export class TransitionTableManager {
                 },
             ]);
         });
+        PdaTransitionEditor.listen();
     }
 }

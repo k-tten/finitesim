@@ -6,11 +6,13 @@ import {
     classify,
     completeness,
     createAutomaton,
+    ensurePda,
     isMinimizedDfa,
     makeComplete,
     minimizeDfaWithSteps,
     parseAlphabet,
     toDfaWithSteps,
+    addPdaTransition,
 } from "../automaton/model";
 import { importJson, sharedJson } from "../automaton/serialize";
 import { FsmCanvas } from "../canvas/FsmCanvas";
@@ -107,13 +109,28 @@ export class SandboxManager {
     static refreshToolbar() {
         const a = this.current;
         const alphabet = $("alphabet") as HTMLInputElement;
+        const isPushdown = a.type === "pushdown";
 
-        if (document.activeElement !== alphabet) alphabet.value = a.alphabet.join(", ");
+        $("alphabet-field").hidden = isPushdown;
+        $("pda-input-alphabet-field").hidden = !isPushdown;
+        $("pda-stack-alphabet-field").hidden = !isPushdown;
+        $("pda-initial-stack-field").hidden = !isPushdown;
+        $("side").hidden = isPushdown;
+        if (isPushdown) {
+            const pda = ensurePda(a);
+            const inputAlphabet = $("pda-input-alphabet") as HTMLInputElement;
+            const stackAlphabet = $("pda-stack-alphabet") as HTMLInputElement;
+            const initialStack = $("pda-initial-stack") as HTMLInputElement;
+            if (document.activeElement !== inputAlphabet) inputAlphabet.value = pda.inputAlphabet.join(", ");
+            if (document.activeElement !== stackAlphabet) stackAlphabet.value = pda.stackAlphabet.join(", ");
+            if (document.activeElement !== initialStack) initialStack.value = pda.initialStackSymbol ?? "";
+        } else if (document.activeElement !== alphabet) {
+            alphabet.value = a.alphabet.join(", ");
+        }
 
         const badge = $("badge");
         const full = $("badge2");
         const c = classify(a);
-        const isPushdown = a.type === "pushdown";
 
         $("todfa").hidden = isPushdown || a.states.length === 0 || c.deterministic;
         const minimizeButton = $("minimize") as HTMLButtonElement;
@@ -129,8 +146,8 @@ export class SandboxManager {
 
         if (isPushdown) {
             badge.className = "pda";
-            badge.textContent = "Pushdown";
-            badge.title = "Pushdown automaton editing and simulation are not available yet.";
+            badge.textContent = c.deterministic ? "Deterministic PDA" : "Nondeterministic PDA";
+            badge.title = c.deterministic ? "No conflicting moves for a state and stack top" : c.reasons.join("\n");
             full.hidden = true;
             return;
         }
@@ -380,6 +397,51 @@ export class SandboxManager {
         this.cancelLink();
 
         const a = this.current;
+        if (a.type === "pushdown") {
+            const pda = ensurePda(a);
+            const pattern = /^\s*(ε|epsilon|[^,\s]+)\s*,\s*([^,\s]+)\s*→\s*(.*?)\s*$/i;
+            const parseTransition = (value: string) => {
+                const match = pattern.exec(value);
+                if (!match) return null;
+                const normalizeEpsilon = (symbol: string) =>
+                    symbol === EPSILON || symbol.toLowerCase() === "epsilon" ? "" : symbol;
+                return {
+                    inputSymbol: normalizeEpsilon(match[1]),
+                    popSymbol: normalizeEpsilon(match[2]),
+                    pushString: normalizeEpsilon(match[3].trim()),
+                };
+            };
+            const initialStackSymbol = pda.initialStackSymbol ?? EPSILON;
+            const raw = await ModalManager.askText(
+                `Transition ${from} → ${toId}\nFormat: input, pop → push. Use ε for no input, no pop, or no push.`,
+                `${pda.inputAlphabet[0] ?? EPSILON}, ${initialStackSymbol} → ${initialStackSymbol}`,
+                (value) => {
+                    const transition = parseTransition(value);
+                    if (!transition) return "Use the format: input, pop → push.";
+                    if (transition.inputSymbol && !pda.inputAlphabet.includes(transition.inputSymbol))
+                        return `Input symbol "${transition.inputSymbol}" is not in the input alphabet.`;
+                    if (transition.popSymbol && !pda.stackAlphabet.includes(transition.popSymbol))
+                        return `Stack symbol "${transition.popSymbol}" is not in the stack alphabet.`;
+                    if (Array.from(transition.pushString).some((symbol) => !pda.stackAlphabet.includes(symbol)))
+                        return "The pushed string must use only stack alphabet symbols.";
+                    return null;
+                },
+                false,
+                true,
+            );
+            if (raw === null) return;
+            const transition = parseTransition(raw)!;
+            addPdaTransition(
+                pda,
+                from,
+                toId,
+                transition.inputSymbol,
+                transition.popSymbol,
+                transition.pushString,
+            );
+            this.changed();
+            return;
+        }
 
         const parse = (v: string) =>
             v
@@ -422,6 +484,62 @@ export class SandboxManager {
 
         input.value = a.alphabet.join(", ");
 
+        this.changed();
+    }
+
+    static setPdaInputAlphabet(input: HTMLInputElement) {
+        const a = this.current;
+        if (a.type !== "pushdown") return;
+        const pda = ensurePda(a);
+        const next = parseAlphabet(input.value);
+        if (next.length) {
+            pda.inputAlphabet = next;
+            a.alphabet = [...next];
+            const before = pda.transitions.length;
+            pda.transitions = pda.transitions.filter((transition) => !transition.inputSymbol || next.includes(transition.inputSymbol));
+            if (pda.transitions.length < before) this.setHint("Removed PDA transitions that used symbols outside the input alphabet.");
+        }
+        input.value = pda.inputAlphabet.join(", ");
+        this.changed();
+    }
+
+    static setPdaStackAlphabet(input: HTMLInputElement) {
+        const a = this.current;
+        if (a.type !== "pushdown") return;
+        const pda = ensurePda(a);
+        const next = parseAlphabet(input.value);
+        if (next.length) {
+            pda.stackAlphabet = next;
+            if (pda.initialStackSymbol && !next.includes(pda.initialStackSymbol)) pda.initialStackSymbol = null;
+            const before = pda.transitions.length;
+            pda.transitions = pda.transitions.filter(
+                (transition) =>
+                    (!transition.popSymbol || next.includes(transition.popSymbol)) &&
+                    Array.from(transition.pushString).every((symbol) => next.includes(symbol)),
+            );
+            if (pda.transitions.length < before) this.setHint("Removed PDA transitions that used symbols outside the stack alphabet.");
+        }
+        input.value = pda.stackAlphabet.join(", ");
+        this.changed();
+    }
+
+    static setPdaInitialStackSymbol(input: HTMLInputElement) {
+        const a = this.current;
+        if (a.type !== "pushdown") return;
+        const pda = ensurePda(a);
+        const value = input.value.trim();
+        if (!value) {
+            pda.initialStackSymbol = null;
+            this.changed();
+            return;
+        }
+        const symbol = Array.from(value);
+        if (symbol.length !== 1 || !pda.stackAlphabet.includes(symbol[0])) {
+            input.value = pda.initialStackSymbol ?? "";
+            this.setHint("The initial stack symbol must be one symbol from the stack alphabet.");
+            return;
+        }
+        pda.initialStackSymbol = symbol[0];
         this.changed();
     }
 
@@ -710,6 +828,15 @@ export class SandboxManager {
 
     static listen() {
         $("alphabet").addEventListener("change", (e) => this.setAlphabet(e.target as HTMLInputElement));
+        $("pda-input-alphabet").addEventListener("change", (e) =>
+            this.setPdaInputAlphabet(e.target as HTMLInputElement),
+        );
+        $("pda-stack-alphabet").addEventListener("change", (e) =>
+            this.setPdaStackAlphabet(e.target as HTMLInputElement),
+        );
+        $("pda-initial-stack").addEventListener("change", (e) =>
+            this.setPdaInitialStackSymbol(e.target as HTMLInputElement),
+        );
 
         $("todfa").addEventListener("click", () => void this.convertToDfa());
         $("complete").addEventListener("click", () => this.completeCurrent());

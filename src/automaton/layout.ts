@@ -7,6 +7,7 @@ export function layoutStep(a: Automaton, temp: number): void {
     if (n < 2) return;
     const disp = a.states.map(() => ({ x: 0, y: 0 }));
     const index = new Map(a.states.map((s, i) => [s.id, i]));
+    const transitions = a.type === "pushdown" ? (a.pda?.transitions ?? []) : a.transitions;
 
     for (let i = 0; i < n; i++) {
         for (let j = i + 1; j < n; j++) {
@@ -26,7 +27,7 @@ export function layoutStep(a: Automaton, temp: number): void {
         }
     }
 
-    for (const t of a.transitions) {
+    for (const t of transitions) {
         const i = index.get(t.from)!;
         const j = index.get(t.to)!;
         if (i === j) continue;

@@ -1,4 +1,4 @@
-import { Automaton, EPSILON, getState } from "../automaton/model";
+import { Automaton, EPSILON, ensurePda, formatPdaTransition, getState } from "../automaton/model";
 import type { Caption, Edge, Point, SnapshotBounds } from "./types";
 
 export const STATE_RADIUS = 26;
@@ -76,17 +76,29 @@ export function computeEdges(
     movingStateId?: string,
     loopsAlwaysUpright = false,
 ): Edge[] {
-    const groups = new Map<string, { from: string; to: string; symbols: string[] }>();
+    const groups = new Map<string, { from: string; to: string; symbols: string[]; labels: string[] }>();
     const center = automaton.states.length
         ? {
               x: automaton.states.reduce((sum, state) => sum + state.x, 0) / automaton.states.length,
               y: automaton.states.reduce((sum, state) => sum + state.y, 0) / automaton.states.length,
           }
         : { x: 0, y: 0 };
-    for (const transition of automaton.transitions) {
-        const key = `${transition.from}\u0000${transition.to}`;
-        if (!groups.has(key)) groups.set(key, { from: transition.from, to: transition.to, symbols: [] });
-        groups.get(key)!.symbols.push(transition.symbol === "" ? EPSILON : transition.symbol);
+    const addToGroup = (from: string, to: string) => {
+        const key = `${from}\u0000${to}`;
+        if (!groups.has(key)) groups.set(key, { from, to, symbols: [], labels: [] });
+        return groups.get(key)!;
+    };
+    if (automaton.type === "pushdown") {
+        for (const transition of ensurePda(automaton).transitions) {
+            addToGroup(transition.from, transition.to).labels.push(formatPdaTransition(transition));
+        }
+    } else {
+        for (const transition of automaton.transitions) {
+            const group = addToGroup(transition.from, transition.to);
+            const label = transition.symbol === "" ? EPSILON : transition.symbol;
+            group.symbols.push(label);
+            group.labels.push(label);
+        }
     }
     const previousByKey = new Map(previousEdges.map((edge) => [`${edge.from}\u0000${edge.to}`, edge]));
     const edges: Edge[] = [];
@@ -95,7 +107,8 @@ export function computeEdges(
         const target = getState(automaton, group.to);
         if (!source || !target) continue;
         const symbols = group.symbols.sort();
-        const label = symbols.join(",");
+        const labels = group.labels.sort();
+        const label = labels.join(automaton.type === "pushdown" ? ", " : ",");
         const previous = previousByKey.get(`${group.from}\u0000${group.to}`);
         if (movingStateId && previous && group.from !== movingStateId && group.to !== movingStateId) {
             edges.push(previous);
@@ -109,6 +122,7 @@ export function computeEdges(
                 from: group.from,
                 to: group.to,
                 symbols,
+                labels,
                 label,
                 loop: true,
                 loopDirection: direction,
@@ -143,6 +157,7 @@ export function computeEdges(
             from: group.from,
             to: group.to,
             symbols,
+            labels,
             label,
             loop: false,
             p0,
