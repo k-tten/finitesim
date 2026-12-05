@@ -529,10 +529,12 @@ dialog menu {
     color: #b91c1c;
 }
 
-#iomenu {
+#iomenu,
+#settings-menu {
     position: relative;
 }
-#iomenu summary {
+#iomenu summary,
+#settings-menu summary {
     padding: 4px 10px;
     border: 1px solid #d1d5db;
     border-radius: 6px;
@@ -541,14 +543,18 @@ dialog menu {
     list-style: none;
     user-select: none;
 }
-#iomenu summary::-webkit-details-marker {
+#iomenu summary::-webkit-details-marker,
+#settings-menu summary::-webkit-details-marker {
     display: none;
 }
 #iomenu summary:hover,
-#iomenu[open] summary {
+#iomenu[open] summary,
+#settings-menu summary:hover,
+#settings-menu[open] summary {
     background: #eef2ff;
 }
-#iomenu .dropdown {
+#iomenu .dropdown,
+#settings-menu .dropdown {
     position: absolute;
     right: 0;
     top: calc(100% + 4px);
@@ -561,6 +567,9 @@ dialog menu {
     border-radius: 8px;
     background: #fff;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+#settings-menu .dropdown {
+    min-width: 250px;
 }
 #iomenu .dropdown button {
     border: 0;
@@ -575,6 +584,26 @@ dialog menu {
     margin: 4px 0;
     border: 0;
     border-top: 1px solid #e5e7eb;
+}
+.setting-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px;
+    cursor: pointer;
+}
+.setting-option input {
+    flex: none;
+    margin-top: 3px;
+}
+.setting-option span {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.setting-option small {
+    color: #4b5563;
+    line-height: 1.35;
 }
 
 #compare-dialog {

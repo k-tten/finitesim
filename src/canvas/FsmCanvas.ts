@@ -67,7 +67,12 @@ function loopPoints(s: Pt, direction: Pt, steps: number): Pt[] {
     return points;
 }
 
-function computeEdges(a: Automaton, previousEdges: Edge[] = [], movingStateId?: string): Edge[] {
+function computeEdges(
+    a: Automaton,
+    previousEdges: Edge[] = [],
+    movingStateId?: string,
+    loopsAlwaysUpright = false,
+): Edge[] {
     const groups = new Map<string, { from: string; to: string; symbols: string[] }>();
     const center = a.states.length
         ? {
@@ -93,7 +98,7 @@ function computeEdges(a: Automaton, previousEdges: Edge[] = [], movingStateId?: 
             continue;
         }
         if (s === d) {
-            const direction = movingStateId
+            const direction = movingStateId && !loopsAlwaysUpright
                 ? (previous?.loopDirection ?? { x: 0, y: -1 })
                 : { x: 0, y: -1 };
             const geometry = loopGeometry(s, direction);
@@ -132,6 +137,8 @@ function computeEdges(a: Automaton, previousEdges: Edge[] = [], movingStateId?: 
             labelPos: { x: mid.x + perp.x * outward * 16, y: mid.y + perp.y * outward * 16 },
         });
     }
+
+    if (loopsAlwaysUpright) return edges;
 
     const otherEdges = edges.filter((edge) => !edge.loop);
     const edgeSampleSteps = movingStateId ? 6 : 16;
@@ -259,6 +266,7 @@ export class FsmCanvas {
     #host: CanvasHost;
     active = new Set<string>();
     activeColor: StateColor = "#3b82f6";
+    loopsAlwaysUpright = false;
     /** Edges (keyed "from\0to") currently being traversed, with progress t in 0..1. */
     /** Edge progress t (head) and r (tail receding from the source), plus circles being drained (d) or filled (f), each 0..1. */
     anim:
@@ -506,9 +514,10 @@ export class FsmCanvas {
             a.states.map((state) => [state.id, state.x, state.y]),
             a.transitions.map((transition) => [transition.from, transition.to, transition.symbol]),
             movingStateId,
+            this.loopsAlwaysUpright,
         ]);
         if (edgeLayoutKey !== this.#edgeLayoutKey) {
-            this.#edges = computeEdges(a, this.#edges, movingStateId);
+            this.#edges = computeEdges(a, this.#edges, movingStateId, this.loopsAlwaysUpright);
             this.#edgeLayoutKey = edgeLayoutKey;
         }
         ctx.lineWidth = 2;

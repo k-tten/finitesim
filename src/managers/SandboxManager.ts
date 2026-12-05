@@ -30,6 +30,8 @@ export class SandboxManager {
 
     static activeId = "";
 
+    static loopsAlwaysUpright = false;
+
     /** Bumped to cancel any running layout animation. */
     static layoutToken = 0;
 
@@ -44,6 +46,7 @@ export class SandboxManager {
 
         this.tabs = saved?.tabs ?? [createAutomaton("Automaton 1")];
         this.activeId = saved && this.tabs.some((t) => t.id === saved.active) ? saved.active : this.tabs[0].id;
+        this.loopsAlwaysUpright = saved?.settings?.loopsAlwaysUpright ?? false;
 
         this.canvas = new FsmCanvas($("canvas") as HTMLCanvasElement, {
             onChange: () => {
@@ -54,6 +57,8 @@ export class SandboxManager {
             onContext: (x, y, hit, world) => menu(x, y, hit, world),
             onLinkTarget: (id) => void this.finishLink(id),
         });
+        this.canvas.loopsAlwaysUpright = this.loopsAlwaysUpright;
+        ($("loops-always-upright") as HTMLInputElement).checked = this.loopsAlwaysUpright;
 
         TabsManager.render();
 
@@ -73,7 +78,11 @@ export class SandboxManager {
     }
 
     static persist() {
-        StorageManager.save({ tabs: this.tabs, active: this.activeId });
+        StorageManager.save({
+            tabs: this.tabs,
+            active: this.activeId,
+            settings: { loopsAlwaysUpright: this.loopsAlwaysUpright },
+        });
     }
 
     /** Called after any structural change to the automaton. */
@@ -521,13 +530,21 @@ export class SandboxManager {
 
         if (!classify(a).deterministic) return this.setHint("Minimization needs a DFA. Use Convert to DFA first.");
 
-        this.openAutomaton(minimizeDfa(a), true);
+        this.openAutomaton(minimizeDfa(a), false);
+        this.organizeNow();
+        this.canvas.render();
     }
 
     // ---------- wiring ----------
 
     static listen() {
         $("alphabet").addEventListener("change", (e) => this.setAlphabet(e.target as HTMLInputElement));
+        $("loops-always-upright").addEventListener("change", (event) => {
+            this.loopsAlwaysUpright = (event.target as HTMLInputElement).checked;
+            this.canvas.loopsAlwaysUpright = this.loopsAlwaysUpright;
+            this.canvas.render();
+            this.persist();
+        });
 
         $("todfa").addEventListener("click", () => void this.convertToDfa());
         $("complete").addEventListener("click", () => this.completeCurrent());

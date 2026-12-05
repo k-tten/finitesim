@@ -4,6 +4,9 @@ import { SAVE_DELAY, STORAGE_KEY } from "../constants";
 export interface Saved {
     tabs: Automaton[];
     active: string;
+    settings?: {
+        loopsAlwaysUpright?: boolean;
+    };
 }
 
 export class StorageManager {
