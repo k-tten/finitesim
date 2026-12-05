@@ -1,4 +1,5 @@
 import { keybinds } from "./keybinds/keybinds";
+import { ComparisonManager } from "./managers/ComparisonManager";
 import { HistoryManager } from "./managers/HistoryManager";
 import { IOManager } from "./managers/IOManager";
 import { KeybindsManager } from "./managers/KeybindsManager";
@@ -15,5 +16,7 @@ TestingManager.listen();
 HistoryManager.listen();
 
 SandboxManager.setup();
+
+ComparisonManager.listen();
 
 KeybindsManager.listen(keybinds);

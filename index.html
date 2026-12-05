@@ -47,6 +47,7 @@
             <button id="todfa" hidden>Convert to DFA</button>
             <button id="complete" hidden>Make complete</button>
             <button id="minimize" hidden>Minimize DFA</button>
+            <button id="compare-automata" hidden>Compare automata</button>
             <button id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
             <button id="redo" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" disabled>Redo</button>
             <button id="table-toggle" type="button" aria-controls="table-panel" aria-expanded="false">Transition table</button>
@@ -59,8 +60,12 @@
                 <div id="hint">Right-click for options. Drag to pan, scroll to zoom.</div>
             </section>
             <section id="table-panel" aria-label="Transition table" hidden>
-                <h2>Transition table</h2>
-                <p>Enter target state IDs separated by commas. Leave a cell empty to remove those transitions.</p>
+                <div class="table-panel-header">
+                    <h2>Transition table</h2>
+                    <button id="table-add-state" type="button">Add state</button>
+                </div>
+                <p>Enter target state IDs separated by commas. With no states, paste a full table to create one state per row (`s0`, `s1`, …). Otherwise, paste tab-separated cells at the matching state and symbol; a state label on one line followed by its transitions is grouped automatically. In a sequential first column, append * to a state label to mark it accepting. An extra last column maps to ε, and empty cells remove transitions.</p>
+                <p id="table-paste-status" role="status" aria-live="polite"></p>
                 <div id="transition-table-container"></div>
             </section>
             <aside id="side">
@@ -144,6 +149,33 @@
             <h2 id="dfa-conversion-title">Converting NFA to DFA</h2>
             <p id="dfa-conversion-status" role="status" aria-live="polite" tabindex="0">Preparing conversion…</p>
             <progress id="dfa-conversion-progress" max="1" value="0"></progress>
+        </dialog>
+        <dialog id="compare-dialog" aria-labelledby="compare-title">
+            <h2 id="compare-title">Compare automata</h2>
+            <div class="compare-picker">
+                <label for="compare-tab">Compare the current automaton with</label>
+                <select id="compare-tab"></select>
+                <button id="compare-run" type="button">Compare</button>
+                <button id="compare-close" type="button">Close</button>
+            </div>
+            <p id="compare-result" role="status" aria-live="polite"></p>
+            <div id="compare-steps" class="compare-steps" hidden>
+                <button id="compare-prev" type="button">Previous step</button>
+                <span id="compare-step-label"></span>
+                <button id="compare-next" type="button">Next step</button>
+            </div>
+            <div id="compare-runs" class="compare-runs" hidden>
+                <section class="compare-card">
+                    <h3 id="compare-left-title"></h3>
+                    <div id="compare-left-canvas" class="compare-canvas"></div>
+                    <p id="compare-left-summary"></p>
+                </section>
+                <section class="compare-card">
+                    <h3 id="compare-right-title"></h3>
+                    <div id="compare-right-canvas" class="compare-canvas"></div>
+                    <p id="compare-right-summary"></p>
+                </section>
+            </div>
         </dialog>
     </body>
 </html>

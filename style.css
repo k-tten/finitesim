@@ -43,15 +43,37 @@ input[type="number"] {
     overflow-x: auto;
 }
 .tab {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 6px 10px;
     border-radius: 6px 6px 0 0;
     background: #d1d5db;
-    cursor: pointer;
+    cursor: grab;
     white-space: nowrap;
     user-select: none;
+}
+.tab.dragging {
+    opacity: 0.45;
+    cursor: grabbing;
+}
+.tab.drop-before::before,
+.tab.drop-after::after {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    width: 3px;
+    border-radius: 2px;
+    background: #2563eb;
+    content: "";
+    pointer-events: none;
+}
+.tab.drop-before::before {
+    left: -2px;
+}
+.tab.drop-after::after {
+    right: -2px;
 }
 .tab.active {
     background: #fff;
@@ -145,6 +167,22 @@ main {
     margin: 0 0 6px;
     font-size: 15px;
 }
+.table-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+.table-panel-header h2 {
+    margin: 0;
+}
+#table-paste-status:empty {
+    display: none;
+}
+#table-add-state {
+    flex: none;
+}
 #table-panel p {
     margin: 0 0 10px;
     color: #4b5563;
@@ -175,6 +213,9 @@ main {
 .transition-table tbody th {
     white-space: nowrap;
     background: #f3f4f6;
+}
+.transition-table tbody th[data-state-id] {
+    cursor: context-menu;
 }
 .transition-table td input {
     width: 100%;
@@ -512,4 +553,84 @@ dialog menu {
     margin: 4px 0;
     border: 0;
     border-top: 1px solid #e5e7eb;
+}
+
+#compare-dialog {
+    width: min(440px, calc(100vw - 32px));
+    max-height: 90vh;
+    overflow: auto;
+    transition: width 180ms ease;
+}
+#compare-dialog.has-results {
+    width: min(1120px, calc(100vw - 32px));
+}
+#compare-dialog h2 {
+    margin: 0 0 12px;
+    font-size: 17px;
+}
+.compare-picker,
+.compare-steps {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.compare-picker select {
+    min-width: 180px;
+    max-width: 100%;
+    padding: 4px 8px;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    background: #fff;
+    font: inherit;
+}
+#compare-result {
+    margin: 12px 0;
+    font-weight: 600;
+}
+.compare-steps {
+    justify-content: center;
+    margin: 12px 0;
+}
+.compare-runs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+#compare-runs[hidden],
+#compare-steps[hidden] {
+    display: none;
+}
+.compare-card {
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    background: #f9fafb;
+}
+.compare-card h3 {
+    margin: 0 0 8px;
+    font-size: 14px;
+}
+.compare-canvas {
+    max-height: 46vh;
+    overflow: auto;
+    background: #fff;
+    border: 1px solid #e5e7eb;
+}
+.compare-canvas canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+.compare-card p {
+    min-height: 2.5em;
+    margin: 8px 0 0;
+    color: #374151;
+}
+
+@media (max-width: 760px) {
+    .compare-runs {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }

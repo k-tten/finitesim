@@ -10,7 +10,7 @@ import {
     parseAlphabet,
     toDfaWithSteps,
 } from "../automaton/model";
-import { layoutStep, levelLayout } from "../automaton/layout";
+import { breakCollinearSymmetry, layoutStep, levelLayout } from "../automaton/layout";
 import { importJson, sharedJson } from "../automaton/serialize";
 import { FsmCanvas } from "../canvas/FsmCanvas";
 import { ACTIVE_CSS_COLOR, DEFAULT_HINT, MAX_NAME_LENGTH } from "../constants";
@@ -106,6 +106,7 @@ export class SandboxManager {
         $("todfa").hidden = a.states.length === 0 || c.deterministic;
         $("minimize").hidden = a.states.length === 0 || !c.deterministic;
         $("complete").hidden = a.states.length === 0 || completeness(a).complete;
+        $("compare-automata").hidden = this.tabs.length < 2;
 
         full.hidden = a.states.length === 0;
 
@@ -183,6 +184,7 @@ export class SandboxManager {
         } else {
             TabsManager.render();
 
+            this.refreshToolbar();
             this.persist();
         }
     }
@@ -264,6 +266,7 @@ export class SandboxManager {
         const a = this.current;
         const token = ++this.layoutToken;
         const total = 300;
+        breakCollinearSymmetry(a);
 
         let i = 0;
 
@@ -284,6 +287,17 @@ export class SandboxManager {
         };
 
         frame();
+    }
+
+    /** Organizes and fits without intermediate renders, for edits that must appear in their final layout. */
+    static organizeNow() {
+        const a = this.current;
+        ++this.layoutToken;
+        const total = 300;
+        breakCollinearSymmetry(a);
+        for (let i = 0; i < total; i++) layoutStep(a, 60 * (1 - i / total) + 1);
+        levelLayout(a);
+        this.canvas.fitView();
     }
 
     static async convertToDfa() {

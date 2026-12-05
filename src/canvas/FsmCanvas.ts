@@ -42,6 +42,12 @@ const norm = (dx: number, dy: number): Pt => {
 
 function computeEdges(a: Automaton): Edge[] {
     const groups = new Map<string, { from: string; to: string; symbols: string[] }>();
+    const center = a.states.length
+        ? {
+              x: a.states.reduce((sum, state) => sum + state.x, 0) / a.states.length,
+              y: a.states.reduce((sum, state) => sum + state.y, 0) / a.states.length,
+          }
+        : { x: 0, y: 0 };
     for (const t of a.transitions) {
         const key = `${t.from}\u0000${t.to}`;
         if (!groups.has(key)) groups.set(key, { from: t.from, to: t.to, symbols: [] });
@@ -76,6 +82,7 @@ function computeEdges(a: Automaton): Edge[] {
         const p0 = { x: s.x + u.x * R, y: s.y + u.y * R };
         const p2 = { x: d.x + v.x * R, y: d.y + v.y * R };
         const mid = { x: 0.25 * p0.x + 0.5 * c.x + 0.25 * p2.x, y: 0.25 * p0.y + 0.5 * c.y + 0.25 * p2.y };
+        const outward = (mid.x - center.x) * perp.x + (mid.y - center.y) * perp.y >= 0 ? 1 : -1;
         edges.push({
             from: g.from,
             to: g.to,
@@ -84,7 +91,7 @@ function computeEdges(a: Automaton): Edge[] {
             p0,
             c,
             p2,
-            labelPos: { x: mid.x + perp.x * 12, y: mid.y + perp.y * 12 },
+            labelPos: { x: mid.x + perp.x * outward * 16, y: mid.y + perp.y * outward * 16 },
         });
     }
     return edges;
@@ -240,6 +247,14 @@ export class FsmCanvas {
 
     fit(): void {
         if (!this.#a) return;
+        this.fitView();
+        this.#host.onChange();
+        this.render();
+    }
+
+    /** Updates the view to fit the automaton without notifying or rendering. */
+    fitView(): void {
+        if (!this.#a) return;
         const w = this.#canvas.clientWidth;
         const h = this.#canvas.clientHeight;
         if (this.#a.states.length === 0) {
@@ -260,8 +275,6 @@ export class FsmCanvas {
             };
         }
         this.clampView();
-        this.#host.onChange();
-        this.render();
     }
 
     edgeLabelScreenPosition(from: string, to: string, symbol: string): { x: number; y: number; fontSize: number } | null {
@@ -411,7 +424,13 @@ export class FsmCanvas {
     }
 
     /** Renders the automaton (fitted to its bounds) into an offscreen canvas, optionally with a caption header. */
-    snapshot(active: Set<string>, color: StateColor, caption: Caption | null, size?: { w: number; h: number }): HTMLCanvasElement {
+    snapshot(
+        active: Set<string>,
+        color: StateColor,
+        caption: Caption | null,
+        size?: { w: number; h: number },
+        highlightedEdges?: Set<string>,
+    ): HTMLCanvasElement {
         const a = this.#a!;
         const scale = 2;
         const pad = 40;
@@ -434,7 +453,17 @@ export class FsmCanvas {
         const prev = this.#ctx;
         const prevEdges = this.#edges;
         const prevAnim = this.anim;
-        this.anim = null;
+        this.anim = highlightedEdges?.size
+            ? {
+                  edges: highlightedEdges,
+                  t: 1,
+                  r: 0,
+                  drain: new Set(),
+                  d: 0,
+                  fill: new Set(),
+                  f: 0,
+              }
+            : null;
         this.#ctx = ctx;
         try {
             const ox = (w - (maxX - minX)) / 2 - minX;
@@ -449,6 +478,23 @@ export class FsmCanvas {
             this.anim = prevAnim;
         }
         return out;
+    }
+
+    snapshotAutomaton(
+        automaton: Automaton,
+        active: Set<string>,
+        color: StateColor,
+        caption: Caption | null,
+        size?: { w: number; h: number },
+        highlightedEdges?: Set<string>,
+    ): HTMLCanvasElement {
+        const previous = this.#a;
+        this.#a = automaton;
+        try {
+            return this.snapshot(active, color, caption, size, highlightedEdges);
+        } finally {
+            this.#a = previous;
+        }
     }
 
     #drawCaption(ctx: CanvasRenderingContext2D, c: Caption): void {

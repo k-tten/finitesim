@@ -6,7 +6,7 @@ A browser app for building and simulating finite automata (DFAs and NFAs). Writt
 
 ## Features
 
-- **Tabs** for multiple automata, all saved in the browser (localStorage).
+- **Tabs** for multiple automata, reorderable by dragging and saved in the browser (localStorage).
 - **Canvas** with zoom and pan (with limits), draggable states, and arrows that follow.
 - **Custom alphabet** (defaults to `0,1`).
 - **Right-click menus**: add a state, toggle accepting, add a transition (click the target state, then enter the symbol; leave empty for ε), delete.
@@ -16,7 +16,8 @@ A browser app for building and simulating finite automata (DFAs and NFAs). Writt
     - run a string step by step (animated) or instantly
     - generate random accepted strings
     - show the regular grammar and a regex for the language
-- **Transition table**: show and edit transitions beside the graph; empty DFA cells highlight missing transitions.
+- **Transition table**: add states, edit/paste tab-separated transitions, mark accepting states with `*` in a sequential state column, and right-click state labels to toggle accepting; empty DFA cells highlight missing transitions.
+- **Compare automata**: compare languages across tabs and step through both runs of a shortest counterexample.
 - **Transformations**: animate NFA-to-DFA subset construction with optional detailed steps, make complete (trap state), minimize DFA.
 - **Create from** a regular expression or a regular grammar (non-regular grammars are rejected with an explanation).
 - **Import/Export**: save image (also per step), export/import/copy/paste JSON.
@@ -28,13 +29,15 @@ index.html, style.css   page and styles
 src/index.ts, app.ts    entry point and manager setup
 src/constants.ts        shared constants
 src/dom.ts              DOM helpers
-src/automaton/          model (classification, simulation, complete/minimize), convert (regex/grammar to
-                        automaton), analysis (regex/grammar out, random strings), layout, serialize (JSON)
+src/automaton/          model (classification, simulation, complete/minimize), compare (language equivalence),
+                        convert (regex/grammar to automaton), analysis (regex/grammar out, random strings),
+                        layout, serialize (JSON)
 src/canvas/             canvas rendering and pointer handling
 src/contextmenu/        right-click menu contents
 src/keybinds/           keyboard shortcuts (history, view)
-src/managers/           Sandbox (state, tabs, transformations), History (undo/redo), Testing (simulation),
-                        IO (import/export/images), Storage, Modal, Menu, Keybinds, Tabs
+src/managers/           Sandbox (state, tabs, transformations), Comparison (language comparison and traces),
+                        History (undo/redo), Testing (simulation), IO (import/export/images), Storage, Modal,
+                        Menu, Keybinds, Tabs
 ```
 
 ## Syntax

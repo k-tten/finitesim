@@ -1,5 +1,36 @@
 import { Automaton, separate } from "./model";
 
+/** Nudge collinear positions off-axis so force layout can produce a 2D result. */
+export function breakCollinearSymmetry(a: Automaton): void {
+    const n = a.states.length;
+    if (n < 3) return;
+
+    const cx = a.states.reduce((sum, state) => sum + state.x, 0) / n;
+    const cy = a.states.reduce((sum, state) => sum + state.y, 0) / n;
+    let sxx = 0;
+    let syy = 0;
+    let sxy = 0;
+    for (const state of a.states) {
+        const dx = state.x - cx;
+        const dy = state.y - cy;
+        sxx += dx * dx;
+        syy += dy * dy;
+        sxy += dx * dy;
+    }
+
+    const spread = sxx + syy;
+    if (spread < 1 || sxx * syy - sxy * sxy > spread * spread * 1e-4) return;
+
+    const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    const perpendicular = { x: -Math.sin(theta), y: Math.cos(theta) };
+    const amplitude = Math.min(36, Math.max(18, Math.sqrt(spread) / n * 0.75));
+    a.states.forEach((state, index) => {
+        const offset = Math.sin((index + 1) * 2.399963229728653) * amplitude;
+        state.x += perpendicular.x * offset;
+        state.y += perpendicular.y * offset;
+    });
+}
+
 /** One force-directed (Fruchterman–Reingold) iteration; `temp` caps per-node movement. */
 export function layoutStep(a: Automaton, temp: number): void {
     const k = 150;
