@@ -268,21 +268,34 @@ export class SandboxManager {
         const total = 300;
         breakCollinearSymmetry(a);
 
+        const startedAt = performance.now();
         let i = 0;
+        const finish = () => {
+            for (; i < total; i++) layoutStep(a, 60 * (1 - i / total) + 1);
+            levelLayout(a);
+            this.canvas.fit();
+        };
 
         const frame = () => {
             if (token !== this.layoutToken) return;
+            if (performance.now() - startedAt >= 5000) {
+                finish();
+                return;
+            }
 
             for (let k = 0; k < 4 && i < total; k++, i++) layoutStep(a, 60 * (1 - i / total) + 1);
+
+            if (performance.now() - startedAt >= 5000) {
+                finish();
+                return;
+            }
 
             this.canvas.render();
 
             if (i < total) {
                 requestAnimationFrame(frame);
             } else {
-                levelLayout(a);
-
-                this.canvas.fit();
+                finish();
             }
         };
 

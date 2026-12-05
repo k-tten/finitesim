@@ -19,6 +19,7 @@ interface Edge {
     p2: Pt;
     labelPos: Pt;
     loop: boolean;
+    loopDirection?: Pt;
 }
 
 export interface Caption {
@@ -40,7 +41,33 @@ const norm = (dx: number, dy: number): Pt => {
     return { x: dx / d, y: dy / d };
 };
 
-function computeEdges(a: Automaton): Edge[] {
+function loopGeometry(s: Pt, direction: Pt): { p0: Pt; c: Pt; p2: Pt; c1: Pt; c2: Pt } {
+    const tangent = { x: -direction.y, y: direction.x };
+    const c = { x: s.x + direction.x * R * 3.2, y: s.y + direction.y * R * 3.2 };
+    return {
+        p0: { x: s.x + direction.x * R * 0.83 - tangent.x * R * 0.55, y: s.y + direction.y * R * 0.83 - tangent.y * R * 0.55 },
+        c,
+        p2: { x: s.x + direction.x * R * 0.83 + tangent.x * R * 0.55, y: s.y + direction.y * R * 0.83 + tangent.y * R * 0.55 },
+        c1: { x: c.x - tangent.x * R * 1.6, y: c.y - tangent.y * R * 1.6 },
+        c2: { x: c.x + tangent.x * R * 1.6, y: c.y + tangent.y * R * 1.6 },
+    };
+}
+
+function loopPoints(s: Pt, direction: Pt, steps: number): Pt[] {
+    const { p0, p2, c1, c2 } = loopGeometry(s, direction);
+    const points: Pt[] = [];
+    for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const u = 1 - t;
+        points.push({
+            x: u ** 3 * p0.x + 3 * u ** 2 * t * c1.x + 3 * u * t ** 2 * c2.x + t ** 3 * p2.x,
+            y: u ** 3 * p0.y + 3 * u ** 2 * t * c1.y + 3 * u * t ** 2 * c2.y + t ** 3 * p2.y,
+        });
+    }
+    return points;
+}
+
+function computeEdges(a: Automaton, previousEdges: Edge[] = [], movingStateId?: string): Edge[] {
     const groups = new Map<string, { from: string; to: string; symbols: string[] }>();
     const center = a.states.length
         ? {
@@ -53,22 +80,33 @@ function computeEdges(a: Automaton): Edge[] {
         if (!groups.has(key)) groups.set(key, { from: t.from, to: t.to, symbols: [] });
         groups.get(key)!.symbols.push(t.symbol === "" ? EPSILON : t.symbol);
     }
+    const previousByKey = new Map(previousEdges.map((edge) => [`${edge.from}\u0000${edge.to}`, edge]));
     const edges: Edge[] = [];
     for (const g of groups.values()) {
         const s = getState(a, g.from);
         const d = getState(a, g.to);
         if (!s || !d) continue;
         const label = g.symbols.sort().join(",");
+        const previous = previousByKey.get(`${g.from}\u0000${g.to}`);
+        if (movingStateId && previous && g.from !== movingStateId && g.to !== movingStateId) {
+            edges.push(previous);
+            continue;
+        }
         if (s === d) {
+            const direction = movingStateId
+                ? (previous?.loopDirection ?? { x: 0, y: -1 })
+                : { x: 0, y: -1 };
+            const geometry = loopGeometry(s, direction);
             edges.push({
                 from: g.from,
                 to: g.to,
                 label,
                 loop: true,
-                p0: { x: s.x - R * 0.55, y: s.y - R * 0.83 },
-                c: { x: s.x, y: s.y - R * 3.2 },
-                p2: { x: s.x + R * 0.55, y: s.y - R * 0.83 },
-                labelPos: { x: s.x, y: s.y - R * 2.6 - 10 },
+                loopDirection: direction,
+                p0: geometry.p0,
+                c: geometry.c,
+                p2: geometry.p2,
+                labelPos: { x: s.x + direction.x * (R * 2.6 + 10), y: s.y + direction.y * (R * 2.6 + 10) },
             });
             continue;
         }
@@ -94,6 +132,115 @@ function computeEdges(a: Automaton): Edge[] {
             labelPos: { x: mid.x + perp.x * outward * 16, y: mid.y + perp.y * outward * 16 },
         });
     }
+
+    const otherEdges = edges.filter((edge) => !edge.loop);
+    const edgeSampleSteps = movingStateId ? 6 : 16;
+    const edgePaths = otherEdges.map((otherEdge) => ({
+        start: getState(a, otherEdge.from)!,
+        end: getState(a, otherEdge.to)!,
+        points: Array.from({ length: edgeSampleSteps + 1 }, (_, i) => {
+            const t = i / edgeSampleSteps;
+            const u = 1 - t;
+            return {
+                x: u * u * otherEdge.p0.x + 2 * u * t * otherEdge.c.x + t * t * otherEdge.p2.x,
+                y: u * u * otherEdge.p0.y + 2 * u * t * otherEdge.c.y + t * t * otherEdge.p2.y,
+            };
+        }),
+    }));
+    for (const edge of edges) {
+        if (!edge.loop) continue;
+        const s = getState(a, edge.from)!;
+        const dragRouting = movingStateId !== undefined;
+        const loopSampleSteps = dragRouting ? 10 : 16;
+        const coarseSteps = dragRouting ? 12 : 32;
+        const refinementSteps = dragRouting ? 8 : 12;
+        const clearanceAt = (angle: number): number => {
+            const direction = { x: Math.cos(angle), y: Math.sin(angle) };
+            const points = loopPoints(s, direction, loopSampleSteps);
+            points.push({
+                x: s.x + direction.x * (R * 2.6 + 10),
+                y: s.y + direction.y * (R * 2.6 + 10),
+            });
+            let clearance = Infinity;
+            for (const point of points) {
+                if (Math.hypot(point.x - s.x, point.y - s.y) < R + 8) continue;
+                for (const other of a.states) {
+                    if (other !== s) {
+                        clearance = Math.min(clearance, Math.hypot(point.x - other.x, point.y - other.y) - R - 8);
+                    }
+                }
+                for (const path of edgePaths) {
+                    for (const pathPoint of path.points) {
+                        if (
+                            Math.hypot(pathPoint.x - s.x, pathPoint.y - s.y) < R + 8 &&
+                            (path.start === s || path.end === s)
+                        ) {
+                            continue;
+                        }
+                        clearance = Math.min(clearance, Math.hypot(point.x - pathPoint.x, point.y - pathPoint.y) - 10);
+                    }
+                }
+                if (s.id === a.start) {
+                    const startArrowSteps = dragRouting ? 4 : 8;
+                    for (let i = 0; i <= startArrowSteps; i++) {
+                        const t = i / startArrowSteps;
+                        const pathPoint = { x: s.x - R - 36 + t * 36, y: s.y };
+                        clearance = Math.min(clearance, Math.hypot(point.x - pathPoint.x, point.y - pathPoint.y) - 10);
+                    }
+                }
+            }
+            return clearance;
+        };
+
+        const angleStep = (Math.PI * 2) / coarseSteps;
+        let bestAngle = -Math.PI / 2;
+        let bestClearance = -Infinity;
+        for (let i = 0; i < coarseSteps; i++) {
+            const angle = -Math.PI / 2 + i * angleStep;
+            const clearance = clearanceAt(angle);
+            if (clearance > bestClearance) {
+                bestClearance = clearance;
+                bestAngle = angle;
+            }
+        }
+
+        if (Number.isFinite(bestClearance)) {
+            let left = bestAngle - angleStep;
+            let right = bestAngle + angleStep;
+            const ratio = (Math.sqrt(5) - 1) / 2;
+            let first = right - ratio * (right - left);
+            let second = left + ratio * (right - left);
+            let firstClearance = clearanceAt(first);
+            let secondClearance = clearanceAt(second);
+            for (let i = 0; i < refinementSteps; i++) {
+                if (firstClearance > secondClearance) {
+                    right = second;
+                    second = first;
+                    secondClearance = firstClearance;
+                    first = right - ratio * (right - left);
+                    firstClearance = clearanceAt(first);
+                } else {
+                    left = first;
+                    first = second;
+                    firstClearance = secondClearance;
+                    second = left + ratio * (right - left);
+                    secondClearance = clearanceAt(second);
+                }
+            }
+            bestAngle = (left + right) / 2;
+        }
+
+        const bestDirection = { x: Math.cos(bestAngle), y: Math.sin(bestAngle) };
+        const geometry = loopGeometry(s, bestDirection);
+        edge.loopDirection = bestDirection;
+        edge.p0 = geometry.p0;
+        edge.c = geometry.c;
+        edge.p2 = geometry.p2;
+        edge.labelPos = {
+            x: s.x + bestDirection.x * (R * 2.6 + 10),
+            y: s.y + bestDirection.y * (R * 2.6 + 10),
+        };
+    }
     return edges;
 }
 
@@ -104,6 +251,7 @@ export class FsmCanvas {
     #ctx: CanvasRenderingContext2D;
     #a: Automaton | null = null;
     #edges: Edge[] = [];
+    #edgeLayoutKey = "";
     #drag: { kind: "state"; id: string; dx: number; dy: number } | { kind: "pan"; sx: number; sy: number } | null =
         null;
     #mouse: Pt = { x: 0, y: 0 };
@@ -213,6 +361,7 @@ export class FsmCanvas {
         if (this.#drag) {
             this.#drag = null;
             this.#canvas.releasePointerCapture(e.pointerId);
+            this.render();
             this.#host.onChange();
         }
     }
@@ -350,7 +499,18 @@ export class FsmCanvas {
     /** Draws the automaton at its current world coordinates using the context's current transform. */
     #paint(a: Automaton, active: Set<string>, color: StateColor, withLink: boolean): void {
         const ctx = this.#ctx;
-        this.#edges = computeEdges(a);
+        const movingStateId = this.#drag?.kind === "state" ? this.#drag.id : undefined;
+        const edgeLayoutKey = JSON.stringify([
+            a.id,
+            a.start,
+            a.states.map((state) => [state.id, state.x, state.y]),
+            a.transitions.map((transition) => [transition.from, transition.to, transition.symbol]),
+            movingStateId,
+        ]);
+        if (edgeLayoutKey !== this.#edgeLayoutKey) {
+            this.#edges = computeEdges(a, this.#edges, movingStateId);
+            this.#edgeLayoutKey = edgeLayoutKey;
+        }
         ctx.lineWidth = 2;
         ctx.font = "16px system-ui, sans-serif";
         ctx.textAlign = "center";
@@ -534,9 +694,10 @@ export class FsmCanvas {
             ctx.moveTo(e.p0.x, e.p0.y);
             if (e.loop) {
                 const s = getState(this.#a!, e.from)!;
-                ctx.bezierCurveTo(s.x - R * 1.6, s.y - R * 3.2, s.x + R * 1.6, s.y - R * 3.2, e.p2.x, e.p2.y);
+                const { c1, c2 } = loopGeometry(s, e.loopDirection ?? { x: 0, y: -1 });
+                ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, e.p2.x, e.p2.y);
                 ctx.stroke();
-                this.#arrow({ x: s.x + R * 1.6, y: s.y - R * 3.2 }, e.p2, false, range);
+                this.#arrow(c2, e.p2, false, range);
             } else {
                 ctx.quadraticCurveTo(e.c.x, e.c.y, e.p2.x, e.p2.y);
                 ctx.stroke();
@@ -552,12 +713,11 @@ export class FsmCanvas {
         const u = 1 - t;
         if (e.loop) {
             const s = getState(this.#a!, e.from)!;
-            const p1 = { x: s.x - R * 1.6, y: s.y - R * 3.2 };
-            const p2 = { x: s.x + R * 1.6, y: s.y - R * 3.2 };
+            const { c1, c2 } = loopGeometry(s, e.loopDirection ?? { x: 0, y: -1 });
             const [a, b, c, d] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
             return {
-                x: a * e.p0.x + b * p1.x + c * p2.x + d * e.p2.x,
-                y: a * e.p0.y + b * p1.y + c * p2.y + d * e.p2.y,
+                x: a * e.p0.x + b * c1.x + c * c2.x + d * e.p2.x,
+                y: a * e.p0.y + b * c1.y + c * c2.y + d * e.p2.y,
             };
         }
         return {

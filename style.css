@@ -77,7 +77,23 @@ input[type="number"] {
 }
 .tab.active {
     background: #fff;
+}
+.tab-label {
+    display: grid;
+}
+.tab-label-visible,
+.tab-label-reserve {
+    grid-area: 1 / 1;
+}
+.tab-label-visible {
+    font-weight: 400;
+}
+.tab.active .tab-label-visible,
+.tab-label-reserve {
     font-weight: 600;
+}
+.tab-label-reserve {
+    visibility: hidden;
 }
 .tab .x {
     border: 0;
@@ -187,6 +203,12 @@ main {
     margin: 0 0 10px;
     color: #4b5563;
     font-size: 12px;
+}
+#transition-table-container {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
 }
 .transition-table {
     width: 100%;

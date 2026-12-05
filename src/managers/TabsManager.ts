@@ -19,8 +19,23 @@ export class TabsManager {
             el.className = `tab${t.id === SandboxManager.activeId ? " active" : ""}`;
             el.dataset.tabId = t.id;
             el.draggable = true;
-            el.textContent = t.name;
             el.title = "Drag to reorder; double-click to rename";
+
+            const label = document.createElement("span");
+            label.className = "tab-label";
+
+            const visibleLabel = document.createElement("span");
+            visibleLabel.className = "tab-label-visible";
+            visibleLabel.textContent = t.name;
+            label.appendChild(visibleLabel);
+
+            const reserveLabel = document.createElement("span");
+            reserveLabel.className = "tab-label-reserve";
+            reserveLabel.textContent = t.name;
+            reserveLabel.setAttribute("aria-hidden", "true");
+            label.appendChild(reserveLabel);
+
+            el.appendChild(label);
 
             el.addEventListener("click", (event) => {
                 if (performance.now() < this.#suppressClickUntil) {
