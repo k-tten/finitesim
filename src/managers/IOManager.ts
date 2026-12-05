@@ -1,9 +1,11 @@
 import { fromGrammar, fromRegex } from "../automaton/convert";
 import { Automaton, Sim, runInstant, simStatus, startSim } from "../automaton/model";
 import { exportJson, shareUrl } from "../automaton/serialize";
+import type { Caption } from "../canvas/FsmCanvas";
 import { $ } from "../dom";
 import { ModalManager } from "./ModalManager";
 import { SandboxManager } from "./SandboxManager";
+import { SettingsManager } from "./SettingsManager";
 import { TestingManager } from "./TestingManager";
 
 export class IOManager {
@@ -103,16 +105,36 @@ export class IOManager {
         }, "image/png");
     }
 
-    static #stepSnapshot(a: Automaton, s: Sim, pos: number) {
+    static #downloadSvg(svg: SVGSVGElement, name: string) {
+        const content = new XMLSerializer().serializeToString(svg);
+        const url = URL.createObjectURL(new Blob([content], { type: "image/svg+xml;charset=utf-8" }));
+        this.#download(url, `${this.#safeName(name)}.svg`);
+    }
+
+    static #downloadSnapshot(image: HTMLCanvasElement | SVGSVGElement, name: string) {
+        if (image instanceof HTMLCanvasElement) this.#downloadImage(image, name);
+        else this.#downloadSvg(image, name);
+    }
+
+    static #stepCaption(a: Automaton, s: Sim, pos: number): Caption {
         const view: Sim = { ...s, pos };
         const status = simStatus(a, view);
         const verdict = status === "accepted" ? " — Accepted" : status === "rejected" ? " — Not accepted" : "";
 
-        return SandboxManager.canvas.snapshot(s.history[pos], TestingManager.color(a, status), {
+        return {
             chars: s.input,
             pos,
             info: `Step ${pos} of ${s.input.length}${verdict}`,
-        });
+        };
+    }
+
+    static #stepSnapshot(a: Automaton, s: Sim, pos: number) {
+        const caption = this.#stepCaption(a, s, pos);
+        const status = simStatus(a, { ...s, pos });
+        const color = TestingManager.color(a, status);
+        return SettingsManager.saveAsSvg
+            ? SandboxManager.canvas.snapshotSvg(s.history[pos], color, caption)
+            : SandboxManager.canvas.snapshot(s.history[pos], color, caption);
     }
 
     static #saveStep() {
@@ -130,7 +152,7 @@ export class IOManager {
 
         const sim = TestingManager.sim!;
 
-        this.#downloadImage(this.#stepSnapshot(a, sim, sim.pos), `${a.name}-step${sim.pos}`);
+        this.#downloadSnapshot(this.#stepSnapshot(a, sim, sim.pos), `${a.name}-step${sim.pos}`);
     }
 
     static #saveAllSteps() {
@@ -140,7 +162,54 @@ export class IOManager {
         if (text === null) return;
 
         const full = runInstant(a, text).sim;
-        const tiles = full.history.map((_, i) => this.#stepSnapshot(a, full, i));
+        if (SettingsManager.saveAsSvg) {
+            const tiles = full.history.map((_, i) => SandboxManager.canvas.snapshotSvg(
+                full.history[i],
+                TestingManager.color(a, simStatus(a, { ...full, pos: i })),
+                this.#stepCaption(a, full, i),
+            ));
+            const tileWidth = Math.max(...tiles.map((tile) => Number(tile.getAttribute("width"))));
+            const tileHeight = Math.max(...tiles.map((tile) => Number(tile.getAttribute("height"))));
+            const cols = Math.min(3, tiles.length);
+            const rows = Math.ceil(tiles.length / cols);
+            const out = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            out.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+            out.setAttribute("width", `${tileWidth * cols}`);
+            out.setAttribute("height", `${tileHeight * rows}`);
+            out.setAttribute("viewBox", `0 0 ${tileWidth * cols} ${tileHeight * rows}`);
+            const background = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+            background.setAttribute("width", `${tileWidth * cols}`);
+            background.setAttribute("height", `${tileHeight * rows}`);
+            background.setAttribute("fill", "#ffffff");
+            out.appendChild(background);
+
+            tiles.forEach((tile, i) => {
+                const x = (i % cols) * tileWidth;
+                const y = Math.floor(i / cols) * tileHeight;
+                tile.setAttribute("x", `${x}`);
+                tile.setAttribute("y", `${y}`);
+                out.appendChild(tile);
+                const border = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+                border.setAttribute("x", `${x + 0.5}`);
+                border.setAttribute("y", `${y + 0.5}`);
+                border.setAttribute("width", `${tileWidth - 1}`);
+                border.setAttribute("height", `${tileHeight - 1}`);
+                border.setAttribute("fill", "none");
+                border.setAttribute("stroke", "#d1d5db");
+                out.appendChild(border);
+            });
+            this.#downloadSvg(out, `${a.name}-all-steps`);
+            return;
+        }
+
+        const tiles = full.history.map((_, i) => {
+            const status = simStatus(a, { ...full, pos: i });
+            return SandboxManager.canvas.snapshot(
+                full.history[i],
+                TestingManager.color(a, status),
+                this.#stepCaption(a, full, i),
+            );
+        });
         const cols = Math.min(3, tiles.length);
         const rows = Math.ceil(tiles.length / cols);
         const tw = Math.max(...tiles.map((t) => t.width));
@@ -210,9 +279,12 @@ export class IOManager {
 
         $("pastejson").addEventListener("click", () => this.#pasteJson());
 
-        $("saveimg").addEventListener("click", () =>
-            this.#downloadImage(SandboxManager.canvas.snapshot(new Set(), "", null), SandboxManager.current.name),
-        );
+        $("saveimg").addEventListener("click", () => {
+            const image = SettingsManager.saveAsSvg
+                ? SandboxManager.canvas.snapshotSvg(new Set(), "", null)
+                : SandboxManager.canvas.snapshot(new Set(), "", null);
+            this.#downloadSnapshot(image, SandboxManager.current.name);
+        });
 
         $("savestep").addEventListener("click", () => this.#saveStep());
         $("saveall").addEventListener("click", () => this.#saveAllSteps());

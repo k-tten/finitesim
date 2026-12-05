@@ -7,6 +7,7 @@ export interface SettingsData {
     highlightDeadStates?: boolean;
     highlightMissingTransitions?: boolean;
     showEpsilonClosures?: boolean;
+    saveAsSvg?: boolean;
 }
 
 export class SettingsManager {
@@ -14,12 +15,14 @@ export class SettingsManager {
     static highlightDeadStates = false;
     static highlightMissingTransitions = false;
     static showEpsilonClosures = false;
+    static saveAsSvg = false;
 
     static setup(canvas: FsmCanvas, saved: SettingsData | undefined, onChange: () => void): void {
         this.loopsAlwaysUpright = saved?.loopsAlwaysUpright ?? false;
         this.highlightDeadStates = saved?.highlightDeadStates ?? false;
         this.highlightMissingTransitions = saved?.highlightMissingTransitions ?? false;
         this.showEpsilonClosures = saved?.showEpsilonClosures ?? false;
+        this.saveAsSvg = saved?.saveAsSvg ?? false;
         canvas.loopsAlwaysUpright = this.loopsAlwaysUpright;
         canvas.highlightDeadStates = this.highlightDeadStates;
         canvas.highlightMissingTransitions = this.highlightMissingTransitions;
@@ -65,6 +68,13 @@ export class SettingsManager {
             canvas.render();
             onChange();
         });
+
+        const saveAsSvg = $("save-as-svg") as HTMLInputElement;
+        saveAsSvg.checked = this.saveAsSvg;
+        saveAsSvg.addEventListener("change", () => {
+            this.saveAsSvg = saveAsSvg.checked;
+            onChange();
+        });
     }
 
     static save(): SettingsData {
@@ -73,6 +83,7 @@ export class SettingsManager {
             highlightDeadStates: this.highlightDeadStates,
             highlightMissingTransitions: this.highlightMissingTransitions,
             showEpsilonClosures: this.showEpsilonClosures,
+            saveAsSvg: this.saveAsSvg,
         };
     }
 }

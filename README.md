@@ -23,7 +23,7 @@ A browser app for building and simulating finite automata (DFAs and NFAs). Writt
 - **Compare automata**: compare languages across tabs and step through both runs of a shortest counterexample.
 - **Transformations**: animate NFA-to-DFA subset construction with optional detailed steps, make complete (trap state), minimize DFA.
 - **Create from** a regular expression or a regular grammar (non-regular grammars are rejected with an explanation).
-- **Import/Export**: save image (also per step), export/import/copy/paste JSON.
+- **Import/Export**: save images as PNG or optionally SVG (including per-step and all-step exports), export/import/copy/paste JSON.
 
 ## Layout
 
@@ -35,7 +35,8 @@ src/dom.ts              DOM helpers
 src/automaton/          model (classification, simulation, complete/minimize), compare (language equivalence),
                         convert (regex/grammar to automaton), analysis (regex/grammar out, random strings),
                         layout, serialize (JSON)
-src/canvas/             canvas rendering and pointer handling
+src/canvas/             FsmCanvas (pointer/view controller), geometry (edge layout), CanvasRenderer (canvas drawing),
+                        SvgRenderer (vector export), types (shared canvas/render contracts)
 src/contextmenu/        right-click menu contents
 src/keybinds/           keyboard shortcuts (history, view)
 src/managers/           Sandbox (state, tabs, transformations), Comparison (language comparison and traces),
