@@ -5,6 +5,8 @@ export class KeybindsManager {
     static #keychords = new Array<[string, ((e: KeyboardEvent) => void)[]]>();
 
     static #keydown = (e: KeyboardEvent) => {
+        if (document.getElementById("dfa-conversion-dialog")?.hasAttribute("open")) return;
+
         this.#keymap.set(e.code, true);
 
         if (document.activeElement !== document.body) return;

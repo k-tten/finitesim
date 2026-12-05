@@ -16,7 +16,8 @@ A browser app for building and simulating finite automata (DFAs and NFAs). Writt
     - run a string step by step (animated) or instantly
     - generate random accepted strings
     - show the regular grammar and a regex for the language
-- **Transformations**: convert NFA to DFA, make complete (trap state), minimize DFA.
+- **Transition table**: show and edit transitions beside the graph; empty DFA cells highlight missing transitions.
+- **Transformations**: animate NFA-to-DFA subset construction with optional detailed steps, make complete (trap state), minimize DFA.
 - **Create from** a regular expression or a regular grammar (non-regular grammars are rejected with an explanation).
 - **Import/Export**: save image (also per step), export/import/copy/paste JSON.
 

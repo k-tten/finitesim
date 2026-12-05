@@ -128,6 +128,87 @@ main {
     background-image: radial-gradient(#e5e7eb 1px, transparent 1px);
     background-size: 24px 24px;
 }
+#table-panel {
+    flex: 0 1 420px;
+    width: 420px;
+    min-width: 260px;
+    max-width: 42vw;
+    padding: 12px;
+    overflow: auto;
+    background: #f9fafb;
+    border-left: 1px solid #e5e7eb;
+}
+#table-panel[hidden] {
+    display: none;
+}
+#table-panel h2 {
+    margin: 0 0 6px;
+    font-size: 15px;
+}
+#table-panel p {
+    margin: 0 0 10px;
+    color: #4b5563;
+    font-size: 12px;
+}
+.transition-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: #fff;
+    font-size: 13px;
+}
+.transition-table caption {
+    padding: 6px 0;
+    color: #4b5563;
+    text-align: left;
+    caption-side: bottom;
+    font-size: 12px;
+}
+.transition-table th,
+.transition-table td {
+    padding: 4px;
+    border: 1px solid #d1d5db;
+    text-align: center;
+}
+.transition-table thead th {
+    background: #e5e7eb;
+}
+.transition-table tbody th {
+    white-space: nowrap;
+    background: #f3f4f6;
+}
+.transition-table td input {
+    width: 100%;
+    min-width: 56px;
+    padding: 4px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    text-align: center;
+    font: 12px ui-monospace, monospace;
+}
+.transition-table td input:focus {
+    border-color: #2563eb;
+    outline: 2px solid #bfdbfe;
+}
+.transition-table td.missing {
+    background: #fee2e2;
+}
+.transition-table td.missing input::placeholder {
+    color: #b91c1c;
+    opacity: 1;
+}
+.transition-table td.active-transition {
+    background: #bfdbfe;
+    box-shadow: inset 0 0 0 2px #2563eb;
+}
+.transition-table td.failed-transition {
+    background: #fecaca;
+    box-shadow: inset 0 0 0 2px #dc2626;
+}
+.transition-table tr.failed-state > th,
+.transition-table tr.failed-state > td {
+    background: #fee2e2;
+}
 #canvas {
     position: absolute;
     inset: 0;
@@ -151,11 +232,38 @@ main {
 }
 
 #side {
+    flex: 0 0 320px;
     width: 320px;
     padding: 12px;
     overflow-y: auto;
     background: #f9fafb;
     border-left: 1px solid #e5e7eb;
+}
+@media (max-width: 760px) {
+    main {
+        flex-wrap: wrap;
+        overflow: auto;
+    }
+    #stage,
+    #table-panel,
+    #side {
+        flex: 1 1 100%;
+        width: 100%;
+        max-width: none;
+    }
+    #stage {
+        min-height: 45vh;
+    }
+    #table-panel {
+        min-width: 0;
+        max-height: 40vh;
+        border-left: 0;
+        border-top: 1px solid #e5e7eb;
+    }
+    #side {
+        border-left: 0;
+        border-top: 1px solid #e5e7eb;
+    }
 }
 #side h2 {
     margin: 14px 0 6px;
@@ -202,6 +310,12 @@ main {
 #tape .cur {
     background: #fde68a;
     border-radius: 3px;
+}
+#tape .failed {
+    color: #991b1b;
+    background: #fee2e2;
+    border-radius: 3px;
+    outline: 1px solid #dc2626;
 }
 .input-flight {
     position: fixed;
@@ -281,6 +395,42 @@ dialog {
     width: 380px;
     border: 1px solid #d1d5db;
     border-radius: 10px;
+}
+#dfa-steps-dialog {
+    width: min(680px, calc(100vw - 32px));
+}
+#dfa-steps {
+    max-height: 50vh;
+    overflow: auto;
+}
+#dfa-steps section {
+    margin: 8px 0;
+    padding: 8px;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    background: #f9fafb;
+}
+#dfa-steps h3 {
+    margin: 0 0 4px;
+    font: 600 13px ui-monospace, monospace;
+}
+#dfa-steps ul {
+    margin: 0;
+    padding-left: 20px;
+    font: 13px ui-monospace, monospace;
+}
+#dfa-conversion-dialog {
+    width: min(420px, calc(100vw - 32px));
+}
+#dfa-conversion-dialog h2 {
+    margin: 0 0 8px;
+    font-size: 16px;
+}
+#dfa-conversion-status {
+    margin: 0 0 12px;
+}
+#dfa-conversion-progress {
+    width: 100%;
 }
 dialog input,
 dialog textarea {

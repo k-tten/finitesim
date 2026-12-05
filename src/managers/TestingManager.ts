@@ -4,6 +4,7 @@ import {
     EPSILON,
     Sim,
     SimStatus,
+    classify,
     getState,
     move,
     runInstant,
@@ -26,6 +27,7 @@ import {
 } from "../constants";
 import { $ } from "../dom";
 import { SandboxManager } from "./SandboxManager";
+import { TransitionTableManager } from "./TransitionTableManager";
 
 const mix = (k: number) =>
     `rgb(${ACTIVE_RGB.map((c, i) => Math.round(c + (ACCEPTED_RGB[i] - c) * k)).join(",")})`;
@@ -35,6 +37,13 @@ const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const ease = (x: number) => x * x * (3 - 2 * x);
 
 const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+type RejectionDetails = {
+    message: string;
+    states: Set<string>;
+    symbol: string | null;
+    index: number | null;
+};
 
 export class TestingManager {
     static sim: Sim | null = null;
@@ -65,6 +74,7 @@ export class TestingManager {
         cancelAnimationFrame(this.#animFrame);
 
         SandboxManager.canvas.anim = null;
+        TransitionTableManager.clearHighlight();
 
         this.#animDone?.();
 
@@ -101,6 +111,30 @@ export class TestingManager {
         if (status === "running") return ACTIVE_CSS_COLOR;
 
         return (id) => (getState(a, id)?.accepting ? ACCEPTED_CSS_COLOR : ACTIVE_CSS_COLOR);
+    }
+
+    static #rejectionDetails(a: Automaton, sim: Sim): RejectionDetails {
+        const active = sim.history[sim.pos];
+
+        if (active.size === 0 && sim.pos > 0) {
+            const index = sim.pos - 1;
+            const symbol = sim.input[index];
+            const sources = sim.history[index];
+            const sourceLabel = sources.size === 1 ? [...sources][0] : `{${[...sources].join(", ")}}`;
+            const message = classify(a).deterministic
+                ? `Rejected at position ${index + 1} on '${symbol}': state ${sourceLabel} has no transition.`
+                : `Rejected at position ${index + 1} on '${symbol}': no transition from ${sourceLabel}; all NFA branches died.`;
+
+            return { message, states: new Set(sources), symbol, index };
+        }
+
+        const activeLabel = active.size ? `{${[...active].join(", ")}}` : "∅";
+        return {
+            message: `Input consumed, but none of the active states ${activeLabel} is accepting.`,
+            states: new Set(active),
+            symbol: null,
+            index: null,
+        };
     }
 
     static #flyInputToken(symbol: string, edges: Set<string>, source: DOMRect | null) {
@@ -186,12 +220,19 @@ export class TestingManager {
 
         const minus = (x: Set<string>, y: Set<string>) => new Set([...x].filter((v) => !y.has(v)));
 
-        type Stage = { ms: number; draw: (u: number) => void };
+        type Stage = { ms: number; start: () => void; draw: (u: number) => void };
 
         const stages: Stage[] = [];
 
-        const edgeStage = (edges: Set<string>, active: Set<string>, drain: Set<string>, fill: Set<string>): Stage => ({
+        const edgeStage = (
+            edges: Set<string>,
+            symbol: string,
+            active: Set<string>,
+            drain: Set<string>,
+            fill: Set<string>,
+        ): Stage => ({
             ms: PHASE_MS / speed,
+            start: () => TransitionTableManager.highlightEdges(edges, symbol),
             draw: (u) => {
                 canvas.active = active;
                 canvas.activeColor = ACTIVE_CSS_COLOR;
@@ -208,14 +249,15 @@ export class TestingManager {
         });
 
         if (symbolEdges.size > 0 || prev.size > 0) {
-            stages.push(edgeStage(symbolEdges, prev, minus(prev, moved), minus(moved, prev)));
+            stages.push(edgeStage(symbolEdges, symbol, prev, minus(prev, moved), minus(moved, prev)));
         }
 
-        if (epsEdges.size > 0) stages.push(edgeStage(epsEdges, moved, new Set(), minus(final, moved)));
+        if (epsEdges.size > 0) stages.push(edgeStage(epsEdges, "", moved, new Set(), minus(final, moved)));
 
         if (status === "accepted") {
             stages.push({
                 ms: ACCEPT_FADE_MS / speed,
+                start: () => TransitionTableManager.clearHighlight(),
                 draw: (u) => {
                     canvas.anim = null;
                     canvas.active = final;
@@ -237,10 +279,16 @@ export class TestingManager {
             this.#animDone = resolve;
 
             let i = 0;
+            let started = -1;
             let start = performance.now();
 
             const frame = (now: number) => {
                 if (token !== this.#animToken) return;
+
+                if (started !== i) {
+                    stages[i].start();
+                    started = i;
+                }
 
                 const u = clamp01((now - start) / stages[i].ms);
 
@@ -250,6 +298,7 @@ export class TestingManager {
 
                 if (u >= 1 && ++i >= stages.length) {
                     canvas.anim = null;
+                    TransitionTableManager.clearHighlight();
 
                     this.#animDone = null;
 
@@ -275,6 +324,7 @@ export class TestingManager {
         const a = SandboxManager.current;
         const token = ++this.#showToken;
         const status = simStatus(a, s);
+        const rejection = status === "rejected" ? this.#rejectionDetails(a, s) : null;
         const tape = $("tape");
         const source =
             animate && s.pos > 0
@@ -287,7 +337,11 @@ export class TestingManager {
             const span = document.createElement("span");
 
             span.textContent = ch;
-            span.className = i < s.pos ? "done" : i === s.pos ? "cur" : "";
+            const classes = [];
+            if (i < s.pos) classes.push("done");
+            else if (i === s.pos) classes.push("cur");
+            if (rejection?.index === i) classes.push("failed");
+            span.className = classes.join(" ");
 
             tape.appendChild(span);
         });
@@ -305,11 +359,13 @@ export class TestingManager {
             if (token !== this.#showToken || this.sim !== s) return;
         }
 
-        canvas.active = s.history[s.pos];
+        canvas.active = rejection?.states ?? s.history[s.pos];
         canvas.activeColor = this.color(a, status);
 
-        result.textContent = status === "accepted" ? "Accepted ✓" : status === "rejected" ? "Not accepted ✗" : "";
+        result.textContent = status === "accepted" ? "Accepted ✓" : rejection?.message ?? "";
         result.className = status === "accepted" ? "ok" : status === "rejected" ? "bad" : "";
+        if (rejection) TransitionTableManager.highlightFailure(rejection.states, rejection.symbol);
+        else TransitionTableManager.clearHighlight();
 
         canvas.render();
     }

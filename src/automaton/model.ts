@@ -269,11 +269,23 @@ export function move(a: Automaton, set: Set<string>, symbol: string): Set<string
     return epsilonClosure(a, next);
 }
 
+export interface DfaConstructionStep {
+    state: string;
+    subset: string[];
+    accepting: boolean;
+    transitions: { symbol: string; target: string | null; subset: string[] }[];
+}
+
 /** Subset construction. Unreachable and dead (empty) subsets are omitted, so the DFA may be partial. */
-export function toDfa(a: Automaton): Automaton {
+function constructDfa(
+    a: Automaton,
+    includeSteps: boolean,
+): { automaton: Automaton; steps: DfaConstructionStep[] } {
     const dfa = createAutomaton(`${a.name} (DFA)`);
     dfa.alphabet = [...a.alphabet];
-    if (!a.start) return dfa;
+    const steps: DfaConstructionStep[] = [];
+    if (!a.start) return { automaton: dfa, steps };
+
     const key = (set: Set<string>) => [...set].sort().join(",");
     const ids = new Map<string, string>();
     const sets: Set<string>[] = [];
@@ -289,19 +301,45 @@ export function toDfa(a: Automaton): Automaton {
     };
     intern(epsilonClosure(a, [a.start]));
     for (let i = 0; i < sets.length; i++) {
-        const from = ids.get(key(sets[i]))!;
+        const subset = sets[i];
+        const from = ids.get(key(subset))!;
+        const transitions: DfaConstructionStep["transitions"] | null = includeSteps ? [] : null;
         for (const sym of a.alphabet) {
-            const next = move(a, sets[i], sym);
-            if (next.size) addTransition(dfa, from, intern(next), sym);
+            const next = move(a, subset, sym);
+            if (!next.size) {
+                transitions?.push({ symbol: sym, target: null, subset: [] });
+                continue;
+            }
+
+            const target = intern(next);
+            addTransition(dfa, from, target, sym);
+            transitions?.push({ symbol: sym, target, subset: [...next].sort() });
+        }
+        if (transitions) {
+            steps.push({
+                state: from,
+                subset: [...subset].sort(),
+                accepting: [...subset].some((id) => isAccepting(a, id)),
+                transitions,
+            });
         }
     }
+
     const n = dfa.states.length;
     dfa.states.forEach((s, i) => {
         const ang = (i / n) * Math.PI * 2;
         s.x = Math.cos(ang) * 40 * n;
         s.y = Math.sin(ang) * 40 * n;
     });
-    return dfa;
+    return { automaton: dfa, steps };
+}
+
+export function toDfaWithSteps(a: Automaton): { automaton: Automaton; steps: DfaConstructionStep[] } {
+    return constructDfa(a, true);
+}
+
+export function toDfa(a: Automaton): Automaton {
+    return constructDfa(a, false).automaton;
 }
 
 export function isAccepting(a: Automaton, id: string): boolean {

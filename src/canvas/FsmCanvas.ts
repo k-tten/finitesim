@@ -106,7 +106,19 @@ export class FsmCanvas {
     activeColor: StateColor = "#3b82f6";
     /** Edges (keyed "from\0to") currently being traversed, with progress t in 0..1. */
     /** Edge progress t (head) and r (tail receding from the source), plus circles being drained (d) or filled (f), each 0..1. */
-    anim: { edges: Set<string>; t: number; r: number; drain: Set<string>; d: number; fill: Set<string>; f: number } | null = null;
+    anim:
+        | {
+              edges: Set<string>;
+              t: number;
+              r: number;
+              drain: Set<string>;
+              d: number;
+              fill: Set<string>;
+              f: number;
+              /** Hide a newly created edge until its progress stroke reaches it. */
+              reveal?: boolean;
+          }
+        | null = null;
     linkFrom: string | null = null;
 
     constructor(
@@ -467,24 +479,25 @@ export class FsmCanvas {
     #drawEdge(e: Edge): void {
         const ctx = this.#ctx;
         const an = this.anim && this.anim.edges.has(`${e.from}\u0000${e.to}`) ? this.anim : null;
-        const range: [number, number] | undefined = an
-            ? [clamp01((an.r - 0.9) / 0.1), clamp01((an.t - 0.9) / 0.1)]
-            : undefined;
-        ctx.strokeStyle = "#1f2937";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(e.p0.x, e.p0.y);
-        if (e.loop) {
-            const s = getState(this.#a!, e.from)!;
-            ctx.bezierCurveTo(s.x - R * 1.6, s.y - R * 3.2, s.x + R * 1.6, s.y - R * 3.2, e.p2.x, e.p2.y);
-            ctx.stroke();
-            this.#arrow({ x: s.x + R * 1.6, y: s.y - R * 3.2 }, e.p2, false, range);
-        } else {
-            ctx.quadraticCurveTo(e.c.x, e.c.y, e.p2.x, e.p2.y);
-            ctx.stroke();
-            this.#arrow(e.c, e.p2, false, range);
+        const range: [number, number] | undefined =
+            an && !an.reveal ? [clamp01((an.r - 0.9) / 0.1), clamp01((an.t - 0.9) / 0.1)] : undefined;
+        if (!an?.reveal) {
+            ctx.strokeStyle = "#1f2937";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(e.p0.x, e.p0.y);
+            if (e.loop) {
+                const s = getState(this.#a!, e.from)!;
+                ctx.bezierCurveTo(s.x - R * 1.6, s.y - R * 3.2, s.x + R * 1.6, s.y - R * 3.2, e.p2.x, e.p2.y);
+                ctx.stroke();
+                this.#arrow({ x: s.x + R * 1.6, y: s.y - R * 3.2 }, e.p2, false, range);
+            } else {
+                ctx.quadraticCurveTo(e.c.x, e.c.y, e.p2.x, e.p2.y);
+                ctx.stroke();
+                this.#arrow(e.c, e.p2, false, range);
+            }
         }
-        if (this.anim && this.anim.t > 0 && this.anim.edges.has(`${e.from}\u0000${e.to}`)) this.#drawProgress(e, this.anim.r, this.anim.t);
+        if (an && an.t > 0) this.#drawProgress(e, an.r, an.t);
         ctx.fillStyle = "#b91c1c";
         ctx.fillText(e.label, e.labelPos.x, e.labelPos.y);
     }

@@ -49,6 +49,7 @@
             <button id="minimize" hidden>Minimize DFA</button>
             <button id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
             <button id="redo" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" disabled>Redo</button>
+            <button id="table-toggle" type="button" aria-controls="table-panel" aria-expanded="false">Transition table</button>
             <button id="organize" title="Organize (O)">Organize</button>
             <button id="fit" title="Fit view (F)">Fit view</button>
         </div>
@@ -56,6 +57,11 @@
             <section id="stage">
                 <canvas id="canvas"></canvas>
                 <div id="hint">Right-click for options. Drag to pan, scroll to zoom.</div>
+            </section>
+            <section id="table-panel" aria-label="Transition table" hidden>
+                <h2>Transition table</h2>
+                <p>Enter target state IDs separated by commas. Leave a cell empty to remove those transitions.</p>
+                <div id="transition-table-container"></div>
             </section>
             <aside id="side">
                 <h2>Test</h2>
@@ -115,10 +121,29 @@
             <form method="dialog">
                 <p id="confirm-msg"></p>
                 <menu>
-                    <button type="button" onclick="this.closest('dialog').close('')">Cancel</button>
+                    <button type="button" id="confirm-cancel">Cancel</button>
                     <button type="submit" id="confirm-ok" class="danger" value="ok">Delete</button>
                 </menu>
             </form>
+        </dialog>
+        <dialog id="dfa-steps-dialog">
+            <form method="dialog">
+                <h2>Subset construction steps</h2>
+                <p>
+                    Start with the ε-closure of the NFA start state. For each subset and symbol, follow the NFA
+                    transitions and take the ε-closure of the destinations.
+                </p>
+                <div id="dfa-steps"></div>
+                <menu>
+                    <button type="button" id="dfa-steps-cancel">Cancel</button>
+                    <button type="submit" id="dfa-steps-confirm" value="ok">Convert to DFA</button>
+                </menu>
+            </form>
+        </dialog>
+        <dialog id="dfa-conversion-dialog" aria-labelledby="dfa-conversion-title">
+            <h2 id="dfa-conversion-title">Converting NFA to DFA</h2>
+            <p id="dfa-conversion-status" role="status" aria-live="polite" tabindex="0">Preparing conversion…</p>
+            <progress id="dfa-conversion-progress" max="1" value="0"></progress>
         </dialog>
     </body>
 </html>

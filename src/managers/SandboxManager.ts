@@ -8,12 +8,12 @@ import {
     makeComplete,
     minimizeDfa,
     parseAlphabet,
-    toDfa,
+    toDfaWithSteps,
 } from "../automaton/model";
 import { layoutStep, levelLayout } from "../automaton/layout";
 import { importJson, sharedJson } from "../automaton/serialize";
 import { FsmCanvas } from "../canvas/FsmCanvas";
-import { DEFAULT_HINT, MAX_NAME_LENGTH } from "../constants";
+import { ACTIVE_CSS_COLOR, DEFAULT_HINT, MAX_NAME_LENGTH } from "../constants";
 import { menu } from "../contextmenu/menu";
 import { $ } from "../dom";
 import { HistoryManager } from "./HistoryManager";
@@ -21,6 +21,9 @@ import { ModalManager } from "./ModalManager";
 import { StorageManager } from "./StorageManager";
 import { TabsManager } from "./TabsManager";
 import { TestingManager } from "./TestingManager";
+import { TransitionTableManager } from "./TransitionTableManager";
+
+import type { DfaConstructionStep } from "../automaton/model";
 
 export class SandboxManager {
     static tabs: Automaton[] = [];
@@ -60,6 +63,8 @@ export class SandboxManager {
 
         this.refreshToolbar();
 
+        TransitionTableManager.render();
+
         this.listen();
 
         this.openShared();
@@ -78,6 +83,8 @@ export class SandboxManager {
         HistoryManager.refresh();
 
         TestingManager.reset();
+
+        TransitionTableManager.render();
 
         this.refreshToolbar();
 
@@ -279,14 +286,199 @@ export class SandboxManager {
         frame();
     }
 
-    static convertToDfa() {
-        const dfa = toDfa(this.current);
+    static async convertToDfa() {
+        const showSteps = await ModalManager.choose(
+            "Would you like to see the subset-construction steps before converting?",
+            "Yes, show steps",
+            "No, convert",
+        );
+        if (showSteps === null) return;
 
-        this.tabs.push(dfa);
+        const { automaton, steps } = toDfaWithSteps(this.current);
+        if (showSteps && !(await ModalManager.showDfaSteps(steps))) return;
 
-        this.selectTab(dfa.id);
+        await this.#animateDfaConversion(automaton, steps);
+    }
 
-        this.organize();
+    static #pause(ms: number, onFrame: () => void): Promise<void> {
+        return new Promise((resolve) => {
+            const start = performance.now();
+            const frame = (now: number) => {
+                onFrame();
+                if (now - start < ms) requestAnimationFrame(frame);
+                else resolve();
+            };
+            requestAnimationFrame(frame);
+        });
+    }
+
+    static #animateEdges(edges: Set<string>, duration: number, onProgress: (progress: number) => void): Promise<void> {
+        return new Promise((resolve) => {
+            const start = performance.now();
+            this.canvas.anim = {
+                edges,
+                t: 0,
+                r: 0,
+                drain: new Set(),
+                d: 0,
+                fill: new Set(),
+                f: 0,
+                reveal: true,
+            };
+            this.canvas.render();
+
+            const frame = (now: number) => {
+                const progress = Math.min(1, (now - start) / duration);
+                const t = progress * progress * (3 - 2 * progress);
+                this.canvas.anim = {
+                    edges,
+                    t,
+                    r: 0,
+                    drain: new Set(),
+                    d: 0,
+                    fill: new Set(),
+                    f: 0,
+                    reveal: true,
+                };
+                onProgress(progress);
+                this.canvas.render();
+
+                if (progress < 1) {
+                    requestAnimationFrame(frame);
+                } else {
+                    this.canvas.anim = null;
+                    this.canvas.render();
+                    resolve();
+                }
+            };
+            requestAnimationFrame(frame);
+        });
+    }
+
+    static async #animateDfaConversion(dfa: Automaton, steps: DfaConstructionStep[]) {
+        if (steps.length === 0) {
+            this.openAutomaton(dfa, false);
+            return;
+        }
+
+        const sourceId = this.activeId;
+        const tablePanel = $("table-panel");
+        const tableWasVisible = !tablePanel.hidden;
+        const progress = ModalManager.startDfaConversionProgress();
+
+        try {
+            const states = new Map(dfa.states.map((state) => [state.id, { ...state }]));
+            const subsets = new Map(steps.map((step) => [step.state, step.subset]));
+            this.openAutomaton(dfa, false);
+
+            if (tableWasVisible) {
+                tablePanel.hidden = true;
+                $("table-toggle").setAttribute("aria-expanded", "false");
+            }
+
+            dfa.states = [];
+            dfa.transitions = [];
+            dfa.start = null;
+            this.canvas.active = new Set();
+            this.canvas.anim = null;
+            this.canvas.render();
+
+            const added = new Set<string>();
+            const totalPhases = states.size + steps.length * 2;
+            const phaseDuration = Math.min(280, 6000 / totalPhases);
+            let completedPhases = 0;
+            let layoutTemperature = 24;
+            const constructionProgress = (value: number) => (value * 0.9) / totalPhases;
+            const updateLayout = () => {
+                if (dfa.states.length > 1) {
+                    layoutStep(dfa, layoutTemperature);
+                    layoutTemperature = Math.max(1, layoutTemperature - 0.04);
+                }
+                this.canvas.render();
+            };
+
+            const ensureState = async (id: string) => {
+                if (added.has(id)) return;
+
+                const state = states.get(id);
+                const subset = subsets.get(id);
+                if (!state || !subset) throw new Error(`Missing subset data for DFA state ${id}.`);
+
+                dfa.states.push({ ...state });
+                if (dfa.start === null) dfa.start = id;
+                added.add(id);
+                layoutTemperature = Math.max(layoutTemperature, 18);
+
+                this.canvas.active = new Set([id]);
+                this.canvas.activeColor = ACTIVE_CSS_COLOR;
+                this.canvas.render();
+                progress.update(`Creating ${id} = {${subset.join(", ")}}`, constructionProgress(completedPhases));
+                await this.#pause(phaseDuration * 0.45, updateLayout);
+                completedPhases++;
+            };
+
+            for (const step of steps) {
+                await ensureState(step.state);
+
+                const subsetLabel = `{${step.subset.join(", ")}}`;
+                this.canvas.active = new Set([step.state]);
+                this.canvas.render();
+                progress.update(`Processing ${step.state} = ${subsetLabel}`, constructionProgress(completedPhases));
+                await this.#pause(phaseDuration * 0.45, updateLayout);
+                completedPhases++;
+
+                const edges = new Set<string>();
+                for (const transition of step.transitions) {
+                    if (transition.target === null) continue;
+
+                    await ensureState(transition.target);
+                    addTransition(dfa, step.state, transition.target, transition.symbol);
+                    layoutTemperature = Math.max(layoutTemperature, 16);
+                    edges.add(`${step.state}\u0000${transition.target}`);
+                }
+
+                this.canvas.active = new Set([step.state]);
+                this.canvas.render();
+                const destinations = step.transitions
+                    .map((transition) => `${transition.symbol} → ${transition.target ?? "∅"}`)
+                    .join(", ");
+                const message = `Adding transitions from ${step.state} = ${subsetLabel}: ${destinations || "none"}`;
+                if (edges.size) {
+                    await SandboxManager.#animateEdges(edges, phaseDuration, (amount) => {
+                        updateLayout();
+                        progress.update(message, constructionProgress(completedPhases + amount));
+                    });
+                } else {
+                    progress.update(message, constructionProgress(completedPhases));
+                    await this.#pause(phaseDuration, updateLayout);
+                }
+                completedPhases++;
+            }
+
+            this.canvas.active = new Set();
+            this.canvas.anim = null;
+            this.canvas.render();
+            levelLayout(dfa);
+            this.canvas.fit();
+            this.changed();
+            progress.update("Conversion complete.", 1);
+        } catch (error) {
+            const index = this.tabs.findIndex((tab) => tab.id === dfa.id);
+            if (index >= 0) this.tabs.splice(index, 1);
+            if (this.tabs.some((tab) => tab.id === sourceId)) this.selectTab(sourceId);
+            const message = error instanceof Error ? error.message : String(error);
+            this.setHint(`DFA conversion animation failed: ${message}`);
+        } finally {
+            this.canvas.anim = null;
+            this.canvas.active = new Set();
+            this.canvas.render();
+            if (tableWasVisible) {
+                tablePanel.hidden = false;
+                $("table-toggle").setAttribute("aria-expanded", "true");
+            }
+            TransitionTableManager.render();
+            progress.close();
+        }
     }
 
     static completeCurrent() {
@@ -310,11 +502,12 @@ export class SandboxManager {
     static listen() {
         $("alphabet").addEventListener("change", (e) => this.setAlphabet(e.target as HTMLInputElement));
 
-        $("todfa").addEventListener("click", () => this.convertToDfa());
+        $("todfa").addEventListener("click", () => void this.convertToDfa());
         $("complete").addEventListener("click", () => this.completeCurrent());
         $("minimize").addEventListener("click", () => this.minimizeCurrent());
         $("organize").addEventListener("click", () => this.organize());
         $("fit").addEventListener("click", () => this.canvas.fit());
+        TransitionTableManager.listen();
     }
 
     /** Opens an automaton carried by the link, then strips the parameters so a refresh doesn't re-import it. */
