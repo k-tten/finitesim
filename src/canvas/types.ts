@@ -41,6 +41,8 @@ export interface CanvasAnimation {
     d: number;
     fill: Set<string>;
     f: number;
+    fade?: Set<string>;
+    fadeAmount?: number;
     reveal?: boolean;
 }
 

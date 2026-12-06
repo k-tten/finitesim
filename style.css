@@ -474,6 +474,15 @@ main {
     border-radius: 3px;
     outline: 1px solid #dc2626;
 }
+#pda-stack-view {
+    margin: 4px 0;
+    font: 12px ui-monospace, monospace;
+    white-space: pre-wrap;
+}
+#pda-stack-view strong {
+    display: block;
+    margin-bottom: 2px;
+}
 .input-flight {
     position: fixed;
     z-index: 1000;
@@ -498,6 +507,9 @@ main {
 #result.bad {
     color: #b91c1c;
 }
+#result.inconclusive {
+    color: #b45309;
+}
 #genlist {
     margin: 0;
     padding: 0;
@@ -511,9 +523,6 @@ main {
     background: #e5e7eb;
     font-family: ui-monospace, monospace;
     cursor: pointer;
-}
-#genlist li.generated-pda-string {
-    cursor: default;
 }
 #pda-generation-help {
     margin: 0 0 6px;

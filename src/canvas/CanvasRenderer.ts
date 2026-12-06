@@ -79,18 +79,30 @@ export class CanvasRenderer {
         for (const state of automaton.states) {
             const active = options.active.has(state.id);
             const fillColor = typeof options.color === "string" ? options.color : options.color(state.id);
+            const animation = options.animation;
+            const fading = animation?.fade?.has(state.id) ?? false;
+            const fadeAmount = fading ? animation?.fadeAmount ?? 0 : 0;
             ctx.beginPath();
             ctx.arc(state.x, state.y, STATE_RADIUS, 0, Math.PI * 2);
-            ctx.fillStyle = active
-                ? fillColor
-                : dead.has(state.id)
-                  ? "#fce7f3"
-                  : options.highlightUntested && options.untestedStates.has(state.id)
-                    ? "#ffedd5"
-                    : "#ffffff";
-            ctx.fill();
+            if (fading) {
+                ctx.fillStyle = "#ffffff";
+                ctx.fill();
+                ctx.save();
+                ctx.globalAlpha *= 1 - fadeAmount;
+                ctx.fillStyle = fillColor;
+                ctx.fill();
+                ctx.restore();
+            } else {
+                ctx.fillStyle = active
+                    ? fillColor
+                    : dead.has(state.id)
+                      ? "#fce7f3"
+                      : options.highlightUntested && options.untestedStates.has(state.id)
+                        ? "#ffedd5"
+                        : "#ffffff";
+                ctx.fill();
+            }
             let level = active ? 1 : 0;
-            const animation = options.animation;
             if (animation && (animation.drain.has(state.id) || animation.fill.has(state.id))) {
                 const draining = animation.drain.has(state.id);
                 const edge = edges.find(
@@ -140,7 +152,12 @@ export class CanvasRenderer {
                 ctx.strokeStyle = "#1f2937";
                 ctx.stroke();
             }
-            ctx.fillStyle = level > 0.5 ? "#ffffff" : "#111827";
+            if (fading) {
+                const dark = [17, 24, 39];
+                ctx.fillStyle = `rgb(${dark.map((channel) => Math.round(255 + (channel - 255) * fadeAmount)).join(",")})`;
+            } else {
+                ctx.fillStyle = level > 0.5 ? "#ffffff" : "#111827";
+            }
             this.#drawName(ctx, state.id, state.x, state.y);
             if (showClosures) {
                 const closure = epsilonClosure(automaton, [state.id]);
@@ -150,6 +167,7 @@ export class CanvasRenderer {
                 ctx.fillText(`ε: {${members.join(", ")}}`, state.x, state.y + STATE_RADIUS + 12);
                 ctx.font = "16px system-ui, sans-serif";
             }
+            ctx.restore();
         }
 
         this.#drawMissingTransitions(ctx, automaton, options);

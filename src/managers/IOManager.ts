@@ -125,7 +125,14 @@ export class IOManager {
     static #stepCaption(a: Automaton, s: Sim, pos: number): Caption {
         const view: Sim = { ...s, pos };
         const status = simStatus(a, view);
-        const verdict = status === "accepted" ? " — Accepted" : status === "rejected" ? " — Not accepted" : "";
+        const verdict =
+            status === "accepted"
+                ? " — Accepted"
+                : status === "rejected"
+                  ? " — Not accepted"
+                  : status === "limit"
+                    ? " — Inconclusive"
+                    : "";
 
         return {
             chars: s.input,

@@ -115,7 +115,8 @@ export class SandboxManager {
         $("pda-input-alphabet-field").hidden = !isPushdown;
         $("pda-stack-alphabet-field").hidden = !isPushdown;
         $("pda-initial-stack-field").hidden = !isPushdown;
-        $("finite-test-tools").hidden = isPushdown;
+        $("finite-test-tools").hidden = false;
+        $("batch-test-tools").hidden = isPushdown;
         $("finite-language-tools").hidden = isPushdown;
         $("pda-generation-help").hidden = !isPushdown;
         if (isPushdown) {

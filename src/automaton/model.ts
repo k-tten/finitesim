@@ -572,16 +572,47 @@ export interface Sim {
     input: string[];
     pos: number;
     history: Set<string>[];
+    pdaHistory?: PdaConfiguration[][];
+    pdaStepEdges?: PdaStepEdges[];
+    pdaInitialEdges?: Set<string>;
+    pdaInitialStates?: Set<string>;
+    pdaInitialEpsilonPending?: boolean;
+    pdaLimitHistory?: boolean[];
+    pdaLimitReached?: boolean;
+    pdaLimits?: { maxStackDepth: number; maxConfigurations: number };
 }
 
-export type SimStatus = "running" | "accepted" | "rejected";
+export interface PdaConfiguration {
+    state: string;
+    /** The leftmost symbol is the stack top. */
+    stack: string;
+}
+
+export interface PdaStepEdges {
+    input: Set<string>;
+    epsilon: Set<string>;
+    afterInput: Set<string>;
+}
+
+export type SimStatus = "running" | "accepted" | "rejected" | "limit";
 
 export function startSim(a: Automaton, input: string): Sim {
+    if (a.type === "pushdown") return startPdaSim(a, input);
     const first = a.start ? epsilonClosure(a, [a.start]) : new Set<string>();
     return { input: Array.from(input), pos: 0, history: [first] };
 }
 
 export function simStatus(a: Automaton, sim: Sim): SimStatus {
+    if (a.type === "pushdown" && sim.pdaHistory) {
+        const configurations = sim.pdaHistory[sim.pos];
+        const accepting = configurations.some((configuration) => isAccepting(a, configuration.state));
+        const limitReached = sim.pdaLimitHistory?.[sim.pos] ?? sim.pdaLimitReached;
+        if (sim.pos >= sim.input.length && accepting) return "accepted";
+        if (limitReached) return "limit";
+        if (sim.pos >= sim.input.length || configurations.length === 0) return "rejected";
+        return "running";
+    }
+
     const cur = sim.history[sim.pos];
     if (sim.pos >= sim.input.length) {
         return [...cur].some((id) => isAccepting(a, id)) ? "accepted" : "rejected";
@@ -591,8 +622,153 @@ export function simStatus(a: Automaton, sim: Sim): SimStatus {
 
 export function stepSim(a: Automaton, sim: Sim): boolean {
     if (simStatus(a, sim) !== "running") return false;
+    if (a.type === "pushdown") return stepPdaSim(a, sim);
     sim.history.push(move(a, sim.history[sim.pos], sim.input[sim.pos]));
     sim.pos++;
+    return true;
+}
+
+const PDA_MAX_CONFIGURATIONS = 20_000;
+
+function pdaOutgoing(pda: PdaData): Map<string, PdaTransition[]> {
+    const outgoing = new Map<string, PdaTransition[]>();
+    for (const transition of pda.transitions) {
+        const transitions = outgoing.get(transition.from) ?? [];
+        transitions.push(transition);
+        outgoing.set(transition.from, transitions);
+    }
+    return outgoing;
+}
+
+function applyPdaTransition(
+    transition: PdaTransition,
+    configuration: PdaConfiguration,
+): PdaConfiguration | null {
+    const stack = Array.from(configuration.stack);
+    if (transition.popSymbol && stack[0] !== transition.popSymbol) return null;
+    const remainder = transition.popSymbol ? stack.slice(1).join("") : configuration.stack;
+    return { state: transition.to, stack: transition.pushString + remainder };
+}
+
+function pdaConfigurationKey(configuration: PdaConfiguration): string {
+    return JSON.stringify([configuration.state, configuration.stack]);
+}
+
+function pdaEpsilonClosure(
+    seeds: PdaConfiguration[],
+    outgoing: Map<string, PdaTransition[]>,
+    maxStackDepth: number,
+    maxConfigurations: number,
+): { configurations: PdaConfiguration[]; edges: Set<string>; limitReached: boolean } {
+    const queue: PdaConfiguration[] = [];
+    const seen = new Map<string, PdaConfiguration>();
+    const edges = new Set<string>();
+    let limitReached = false;
+
+    for (const seed of seeds) {
+        const key = pdaConfigurationKey(seed);
+        if (seen.has(key)) continue;
+        if (seen.size >= maxConfigurations) {
+            limitReached = true;
+            break;
+        }
+        seen.set(key, seed);
+        queue.push(seed);
+    }
+
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+        const current = queue[cursor];
+        for (const transition of outgoing.get(current.state) ?? []) {
+            if (transition.inputSymbol !== "") continue;
+            const next = applyPdaTransition(transition, current);
+            if (!next) continue;
+            edges.add(`${transition.from}\u0000${transition.to}`);
+            if (Array.from(next.stack).length > maxStackDepth) {
+                limitReached = true;
+                continue;
+            }
+            const key = pdaConfigurationKey(next);
+            if (seen.has(key)) continue;
+            if (seen.size >= maxConfigurations) {
+                limitReached = true;
+                continue;
+            }
+            seen.set(key, next);
+            queue.push(next);
+        }
+    }
+    return { configurations: [...seen.values()], edges, limitReached };
+}
+
+export function startPdaSim(a: Automaton, input: string): Sim {
+    const pda = ensurePda(a);
+    const maxStackDepth = Math.min(10_000, Math.max(100, Array.from(input).length * 4));
+    const pdaLimits = { maxStackDepth, maxConfigurations: PDA_MAX_CONFIGURATIONS };
+    const outgoing = pdaOutgoing(pda);
+    const seeds = a.start ? [{ state: a.start, stack: pda.initialStackSymbol ?? "" }] : [];
+    const closure = pdaEpsilonClosure(seeds, outgoing, maxStackDepth, PDA_MAX_CONFIGURATIONS);
+    return {
+        input: Array.from(input),
+        pos: 0,
+        history: [new Set(closure.configurations.map((configuration) => configuration.state))],
+        pdaHistory: [closure.configurations],
+        pdaStepEdges: [],
+        pdaInitialEdges: closure.edges,
+        pdaInitialStates: new Set(seeds.map((configuration) => configuration.state)),
+        pdaInitialEpsilonPending: closure.edges.size > 0,
+        pdaLimitHistory: [closure.limitReached],
+        pdaLimitReached: closure.limitReached,
+        pdaLimits,
+    };
+}
+
+export function stepPdaSim(a: Automaton, sim: Sim): boolean {
+    if (!sim.pdaHistory || !sim.pdaLimits || sim.pos >= sim.input.length) return false;
+    const pda = ensurePda(a);
+    const outgoing = pdaOutgoing(pda);
+    const current = sim.pdaHistory[sim.pos];
+    const symbol = sim.input[sim.pos];
+    const moved = new Map<string, PdaConfiguration>();
+    const inputEdges = new Set<string>();
+    let limitReached = false;
+
+    for (const configuration of current) {
+        for (const transition of outgoing.get(configuration.state) ?? []) {
+            if (transition.inputSymbol !== symbol) continue;
+            const next = applyPdaTransition(transition, configuration);
+            if (!next) continue;
+            inputEdges.add(`${transition.from}\u0000${transition.to}`);
+            if (Array.from(next.stack).length > sim.pdaLimits.maxStackDepth) {
+                limitReached = true;
+                continue;
+            }
+            const key = pdaConfigurationKey(next);
+            if (moved.has(key)) continue;
+            if (moved.size >= sim.pdaLimits.maxConfigurations) {
+                limitReached = true;
+                continue;
+            }
+            moved.set(key, next);
+        }
+    }
+
+    const intermediate = [...moved.values()];
+    const closure = pdaEpsilonClosure(
+        intermediate,
+        outgoing,
+        sim.pdaLimits.maxStackDepth,
+        sim.pdaLimits.maxConfigurations,
+    );
+    sim.pos++;
+    sim.pdaHistory.push(closure.configurations);
+    sim.history.push(new Set(closure.configurations.map((configuration) => configuration.state)));
+    sim.pdaStepEdges?.push({
+        input: inputEdges,
+        epsilon: closure.edges,
+        afterInput: new Set(intermediate.map((configuration) => configuration.state)),
+    });
+    sim.pdaLimitReached = limitReached || closure.limitReached;
+    sim.pdaLimitHistory?.push(sim.pdaLimitReached);
     return true;
 }
 

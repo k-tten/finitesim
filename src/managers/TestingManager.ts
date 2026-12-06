@@ -118,6 +118,8 @@ export class TestingManager {
         SandboxManager.canvas.untestedTransitions.clear();
 
         $("tape").replaceChildren();
+        $("pda-stack-view").hidden = true;
+        $("pda-stacks").textContent = "";
         $("batch-results").replaceChildren();
         $("batch-summary").textContent = "";
 
@@ -186,6 +188,8 @@ export class TestingManager {
             void this.show();
         } else {
             $("tape").replaceChildren();
+            $("pda-stack-view").hidden = true;
+            $("pda-stacks").textContent = "";
             $("result").textContent = "";
             $("result").className = "";
             SandboxManager.canvas.active = new Set();
@@ -237,6 +241,7 @@ export class TestingManager {
     /** Accepted: only accepting active states turn green; other live branches stay blue. */
     static color(a: Automaton, status: SimStatus): StateColor {
         if (status === "rejected") return REJECTED_CSS_COLOR;
+        if (status === "limit") return "#d97706";
 
         if (status === "running") return ACTIVE_CSS_COLOR;
 
@@ -245,6 +250,18 @@ export class TestingManager {
 
     static #rejectionDetails(a: Automaton, sim: Sim): RejectionDetails {
         const active = sim.history[sim.pos];
+
+        if (a.type === "pushdown") {
+            return {
+                message:
+                    active.size === 0
+                        ? "No PDA configurations remain; this input is rejected."
+                        : "Input consumed, but no active PDA configuration is accepting.",
+                states: new Set(active),
+                symbol: null,
+                index: null,
+            };
+        }
 
         if (active.size === 0 && sim.pos > 0) {
             const index = sim.pos - 1;
@@ -349,6 +366,8 @@ export class TestingManager {
      * ε-edges get a second pass. If the run is accepted, accepting states then fade to green.
      */
     static #animateStep(a: Automaton, s: Sim, status: SimStatus, source: DOMRect | null): Promise<void> {
+        if (a.type === "pushdown") return this.#animatePdaStep(s, status);
+
         const canvas = SandboxManager.canvas;
         const speed = this.#animationSpeed();
         if (speed === 0) return Promise.resolve();
@@ -475,6 +494,161 @@ export class TestingManager {
         });
     }
 
+    static #animatePdaStep(s: Sim, status: SimStatus): Promise<void> {
+        const canvas = SandboxManager.canvas;
+        const step = s.pos > 0 ? s.pdaStepEdges?.[s.pos - 1] : undefined;
+        const animateInitialEpsilon = !!s.pdaInitialEpsilonPending && (s.pdaInitialEdges?.size ?? 0) > 0;
+        if ((!step && !animateInitialEpsilon) || this.#animationSpeed() === 0) return Promise.resolve();
+
+        const previous = s.pos > 0 ? s.history[s.pos - 1] : new Set<string>();
+        const afterInput = step?.afterInput ?? new Set<string>();
+        const current = s.history[s.pos];
+        const minus = (x: Set<string>, y: Set<string>) => new Set([...x].filter((v) => !y.has(v)));
+        type Stage = { ms: number; start: () => void; draw: (u: number) => void };
+        const stages: Stage[] = [];
+
+        const edgeStage = (
+            edges: Set<string>,
+            active: Set<string>,
+            drain: Set<string>,
+            fill: Set<string>,
+            fade = new Set<string>(),
+        ): Stage => ({
+            ms: PHASE_MS / this.#animationSpeed(),
+            start: () => TransitionTableManager.clearHighlight(),
+            draw: (u) => {
+                canvas.active = active;
+                canvas.activeColor = ACTIVE_CSS_COLOR;
+                canvas.anim = {
+                    edges,
+                    t: ease(clamp01((u - 0.15) / 0.45)),
+                    r: ease(clamp01((u - 0.6) / 0.4)),
+                    drain,
+                    d: ease(clamp01(u / 0.4)),
+                    fill,
+                    f: ease(clamp01((u - 0.6) / 0.4)),
+                    fade,
+                    fadeAmount: ease(clamp01(u / 0.4)),
+                };
+            },
+        });
+
+        if (animateInitialEpsilon) {
+            const initialStates = s.pdaInitialStates ?? new Set<string>();
+            const initialEdges = s.pdaInitialEdges ?? new Set<string>();
+            stages.push(
+                edgeStage(
+                    initialEdges,
+                    initialStates,
+                    new Set(),
+                    minus(s.history[0], initialStates),
+                ),
+            );
+        }
+
+        if (step) {
+            const inputSources = new Set([...step.input].map((edge) => edge.split("\u0000")[0]));
+            const deadStates = minus(previous, afterInput);
+            const drained = new Set([...deadStates].filter((state) => inputSources.has(state)));
+            const faded = new Set([...deadStates].filter((state) => !inputSources.has(state)));
+            if (step.input.size > 0 || previous.size > 0) {
+                stages.push(edgeStage(step.input, previous, drained, minus(afterInput, previous), faded));
+            }
+            if (step.epsilon.size > 0) {
+                stages.push(edgeStage(step.epsilon, afterInput, new Set(), minus(current, afterInput)));
+            }
+        }
+
+        if (status === "accepted") {
+            stages.push({
+                ms: ACCEPT_FADE_MS / this.#animationSpeed(),
+                start: () => TransitionTableManager.clearHighlight(),
+                draw: (u) => {
+                    canvas.anim = null;
+                    canvas.active = current;
+                    const k = ease(u);
+                    canvas.activeColor = (id) =>
+                        getState(SandboxManager.current, id)?.accepting ? mix(k) : ACTIVE_CSS_COLOR;
+                },
+            });
+        }
+        if (stages.length === 0) return Promise.resolve();
+
+        const token = ++this.#animToken;
+        this.#animating = true;
+        this.#updateControls();
+
+        return new Promise((resolve) => {
+            this.#animDone = resolve;
+            let i = 0;
+            let started = -1;
+            let elapsed = 0;
+            let lastTime: number | null = null;
+
+            const frame = (now: number) => {
+                if (token !== this.#animToken) return;
+                if (this.#paused) {
+                    lastTime = null;
+                    this.#animFrame = requestAnimationFrame(frame);
+                    return;
+                }
+                if (lastTime === null) lastTime = now;
+                else {
+                    elapsed += now - lastTime;
+                    lastTime = now;
+                }
+
+                if (started !== i) {
+                    stages[i].start();
+                    started = i;
+                }
+
+                const progress = clamp01(elapsed / stages[i].ms);
+                stages[i].draw(progress);
+                canvas.render();
+
+                if (progress >= 1 && ++i >= stages.length) {
+                    canvas.anim = null;
+                    TransitionTableManager.clearHighlight();
+                    if (animateInitialEpsilon) s.pdaInitialEpsilonPending = false;
+                    this.#animDone = null;
+                    this.#animating = false;
+                    this.#updateControls();
+                    resolve();
+                    return;
+                }
+                if (progress >= 1) {
+                    elapsed = 0;
+                    lastTime = now;
+                }
+                this.#animFrame = requestAnimationFrame(frame);
+            };
+
+            this.#animFrame = requestAnimationFrame(frame);
+        });
+    }
+
+    static #renderPdaStacks(a: Automaton, sim: Sim) {
+        const view = $("pda-stack-view");
+        const stacks = $("pda-stacks");
+        view.hidden = a.type !== "pushdown";
+        stacks.replaceChildren();
+        if (a.type !== "pushdown") return;
+
+        const configurations = sim.pdaHistory?.[sim.pos] ?? [];
+        if (configurations.length === 0) {
+            stacks.textContent = "No active configurations";
+            return;
+        }
+
+        const lines = configurations.slice(0, 12).map((configuration) => {
+            const contents = Array.from(configuration.stack).join(" ") || EPSILON;
+            return `${configuration.state}: ${contents}`;
+        });
+        if (configurations.length > lines.length) lines.push(`… and ${configurations.length - lines.length} more`);
+        stacks.textContent = lines.join("\n");
+    }
+
     static async show(animate = false) {
         if (!this.sim) return;
 
@@ -509,7 +683,9 @@ export class TestingManager {
 
         const result = $("result");
 
-        if (animate && s.pos > 0) {
+        const animateInitialPdaEpsilon =
+            a.type === "pushdown" && s.pos === 0 && !!s.pdaInitialEpsilonPending;
+        if (animate && (s.pos > 0 || animateInitialPdaEpsilon)) {
             result.textContent = "";
             result.className = "";
 
@@ -518,11 +694,18 @@ export class TestingManager {
             if (token !== this.#showToken || this.sim !== s) return;
         }
 
+        this.#renderPdaStacks(a, s);
         canvas.active = rejection?.states ?? s.history[s.pos];
         canvas.activeColor = this.color(a, status);
 
-        result.textContent = status === "accepted" ? "Accepted ✓" : rejection?.message ?? "";
-        result.className = status === "accepted" ? "ok" : status === "rejected" ? "bad" : "";
+        result.textContent =
+            status === "accepted"
+                ? "Accepted ✓"
+                : status === "limit"
+                  ? "PDA simulation reached its stack or configuration limit; result is inconclusive."
+                  : rejection?.message ?? "";
+        result.className =
+            status === "accepted" ? "ok" : status === "rejected" ? "bad" : status === "limit" ? "inconclusive" : "";
         if (rejection) TransitionTableManager.highlightFailure(rejection.states, rejection.symbol);
         else TransitionTableManager.clearHighlight();
 
@@ -542,7 +725,8 @@ export class TestingManager {
             return null;
         }
 
-        const bad = Array.from(text).filter((c) => !a.alphabet.includes(c));
+        const alphabet = a.type === "pushdown" ? (a.pda?.inputAlphabet ?? a.alphabet) : a.alphabet;
+        const bad = Array.from(text).filter((c) => !alphabet.includes(c));
 
         if (bad.length) {
             result.textContent = `Not in alphabet: ${[...new Set(bad)].join(", ")}`;
@@ -570,7 +754,7 @@ export class TestingManager {
             this.sim = s;
             this.#updateControls();
 
-            await this.show();
+            await this.show(a.type === "pushdown");
 
             while (token === this.#playToken && this.sim === s) {
                 const speed = this.#animationSpeed();
@@ -602,7 +786,7 @@ export class TestingManager {
             this.sim = startSim(a, text);
             this.#updateControls();
 
-            void this.show();
+            void this.show(a.type === "pushdown");
 
             return;
         }
@@ -619,6 +803,13 @@ export class TestingManager {
         this.stopPlayer();
         this.sim.pos--;
         this.sim.history.length = this.sim.pos + 1;
+        if (this.sim.pdaHistory) this.sim.pdaHistory.length = this.sim.pos + 1;
+        if (this.sim.pdaStepEdges) this.sim.pdaStepEdges.length = this.sim.pos;
+        if (this.sim.pdaLimitHistory) {
+            this.sim.pdaLimitHistory.length = this.sim.pos + 1;
+            this.sim.pdaLimitReached = this.sim.pdaLimitHistory[this.sim.pos] ?? false;
+        }
+        if (this.sim.pos === 0 && this.sim.pdaInitialEdges?.size) this.sim.pdaInitialEpsilonPending = true;
         this.#updateControls();
         void this.show();
     }
@@ -733,17 +924,12 @@ export class TestingManager {
             const li = document.createElement("li");
 
             li.textContent = s === "" ? EPSILON : s;
-            li.title = a.type === "pushdown" ? "Generated accepted string" : "Click to test";
+            li.title = "Click to test";
+            li.addEventListener("click", () => {
+                ($("input") as HTMLInputElement).value = s;
 
-            if (a.type !== "pushdown") {
-                li.addEventListener("click", () => {
-                    ($("input") as HTMLInputElement).value = s;
-
-                    $("run").click();
-                });
-            } else {
-                li.className = "generated-pda-string";
-            }
+                $("run").click();
+            });
 
             list.appendChild(li);
         }

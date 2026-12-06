@@ -175,19 +175,25 @@
                         <button id="saveall">Save all steps</button>
                     </div>
                     <div id="tape"></div>
+                    <div id="pda-stack-view" hidden>
+                        <strong>Stack configurations (top on left)</strong>
+                        <div id="pda-stacks"></div>
+                    </div>
                     <div id="result"></div>
 
-                    <h2>Batch tests</h2>
-                    <p class="batch-help">
-                        Enter one test string per row. Use ε for the empty string. Press Space to add a row.
-                    </p>
-                    <div id="batch-cases" aria-label="Batch test cases"></div>
-                    <div class="row">
-                        <button id="batch-epsilon" type="button" title="Add an empty-string test case">ε</button>
-                        <button id="batch-run">Run all</button>
+                    <div id="batch-test-tools">
+                        <h2>Batch tests</h2>
+                        <p class="batch-help">
+                            Enter one test string per row. Use ε for the empty string. Press Space to add a row.
+                        </p>
+                        <div id="batch-cases" aria-label="Batch test cases"></div>
+                        <div class="row">
+                            <button id="batch-epsilon" type="button" title="Add an empty-string test case">ε</button>
+                            <button id="batch-run">Run all</button>
+                        </div>
+                        <p id="batch-summary" role="status" aria-live="polite"></p>
+                        <ol id="batch-results" aria-live="polite"></ol>
                     </div>
-                    <p id="batch-summary" role="status" aria-live="polite"></p>
-                    <ol id="batch-results" aria-live="polite"></ol>
                 </div>
 
                 <section id="accepted-strings">
